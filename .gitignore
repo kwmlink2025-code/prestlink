@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+.next/
+# 秘密情報(絶対にコミットしない)
+service-account.json
+*-firebase-adminsdk-*.json
+.demo-credentials.local
+.env
+.env.*
+!.env.example

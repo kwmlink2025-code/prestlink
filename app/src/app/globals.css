@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0a0a0b;
+  --surface: #141416;
+  --surface-2: #1c1c1f;
+  --border: #2d2d32;
+  --fg: #f3f4f6;
+  --muted: #a1a5ad;
+  --silver: #c9cdd3;
+  --accent: #e5322d; /* 赤 */
+}
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface-2);
+  --color-line: var(--border);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-silver: var(--silver);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-geist-sans), "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); }
+input, select, textarea { font-size: 16px; }
+.safe-b { padding-bottom: env(safe-area-inset-bottom); }
