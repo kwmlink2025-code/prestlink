@@ -9,7 +9,16 @@
   --muted: #a1a5ad;
   --silver: #c9cdd3;
   --accent: #e5322d; /* 赤 */
+  --pad: 1rem; /* カード内の余白(表示設定の「詰め具合」で変わる) */
 }
+/* 表示設定: 文字の大きさ(rem基準のため全体が拡大される) */
+html[data-text="lg"] { font-size: 112.5%; }
+html[data-text="xl"] { font-size: 125%; }
+/* 表示設定: 詰め具合 */
+html[data-density="compact"] { --pad: 0.65rem; }
+/* 表示設定: コントラスト(補助文字と罫線をはっきりさせる) */
+html[data-contrast="high"] { --muted: #d4d7dc; --border: #5a5a63; --silver: #e5e7eb; }
+
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -22,5 +31,8 @@
   --font-sans: var(--font-geist-sans), "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); }
-input, select, textarea { font-size: 16px; }
+input, select, textarea { font-size: max(16px, 1rem); }
 .safe-b { padding-bottom: env(safe-area-inset-bottom); }
+dialog[open] { animation: dlg-in 0.12s ease-out; }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+:focus-visible { outline: 2px solid var(--silver); outline-offset: 2px; }

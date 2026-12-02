@@ -24,7 +24,7 @@ export function SignaturePad({ name = "signature" }: { name?: string }) {
   const clear = () => { const c = ref.current!; c.getContext("2d")!.clearRect(0, 0, c.width, c.height); setValue(""); };
 
   return (
-    <div className={full ? "fixed inset-0 z-50 flex flex-col gap-2 bg-bg p-3" : "grid gap-2"}>
+    <div className={full ? "fixed inset-0 z-50 flex flex-col gap-2 bg-bg p-3" : "grid grid-cols-1 gap-2"}>
       <div className="flex items-center justify-between text-sm"><span className="font-semibold">受領者サイン</span>
         <button type="button" onClick={() => setFull(!full)} className="min-h-10 rounded-md border border-line px-3">{full ? "閉じる" : "全画面"}</button></div>
       <canvas ref={ref} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}

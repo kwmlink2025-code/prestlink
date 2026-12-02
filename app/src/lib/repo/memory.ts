@@ -9,8 +9,8 @@ import { eligiblePayables, summarizeStatement } from "../payout";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 import { resolvePrice } from "../pricing";
 
-const today = new Date().toISOString().slice(0, 10);
-const plus = (d: number) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10);
+const today = jstDate(new Date().toISOString()); // 日本時間の今日
+const plus = (d: number) => jstDate(new Date(Date.now() + d * 864e5).toISOString());
 
 export const customers: Customer[] = [
   { id: "c1", code: "AOK", name: "青木自動車株式会社", branches: ["横浜店", "川崎店"], closingDay: 31, showAmountsOnNote: true, email: "keiri@aoki-demo.example" },

@@ -1,16 +1,75 @@
 import { requireSession } from "@/lib/auth";
 import { connection } from "next/server";
 import { repo } from "@/lib/repo";
-import { Card, StatusBadge } from "@/components/ui";
+import { Card, StatusBadge, PageHeader, FilterTabs, Empty, Row } from "@/components/ui";
+import { Calendar } from "@/components/Calendar";
+import { toEvents } from "@/lib/events";
 import { yen } from "@/lib/money";
 import { totals } from "@/lib/order";
+import { balanceOf } from "@/lib/billing";
+import { fmtMD, todayJST } from "@/lib/dates";
+import type { Order } from "@/lib/domain";
 
-export default async function History() {
-  await connection(); // 実行時データ(デモのインメモリDB/現在日付)
-  const sess = await requireSession();
-  const invoices = (await repo.invoices({ customerId: sess.customerId })).filter((i) => i.status === "issued");
-  const [orders, items, docs] = await Promise.all([repo.orders({ customerId: (await requireSession()).customerId }), repo.items(), repo.docs({ customerId: (await requireSession()).customerId })]);
-  return <div className="grid gap-2">
-    {invoices.length > 0 && <Card><div className="mb-2 text-sm font-semibold text-silver">請求書</div>{invoices.map((i) => <a key={i.id} href={`/api/invoices/${i.id}/pdf`} target="_blank" className="flex min-h-11 items-center justify-between text-sm"><span>{i.no}（期限 {i.dueDate}）</span><span>{yen(i.gross)} PDF ›</span></a>)}</Card>}{orders.map((o) => (
-    <Card key={o.id} className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="text-xs text-muted">{o.no}</div><div className="truncate font-semibold">{o.lines.map((l) => `${items.find((i) => i.id === l.itemId)?.name} ×${l.qty}`).join("、")}</div><div className="text-sm text-muted">{o.date} ・ {yen(totals(o).net)}</div></div><div className="shrink-0 text-right"><StatusBadge s={o.status} />{docs.filter((d) => d.orderId === o.id).map((d) => <a key={d.id} href={`/api/documents/${d.id}/pdf`} target="_blank" className="mt-1 block text-xs text-silver underline">納品書PDF</a>)}</div></Card>))}</div>;
+const TABS: [string, string, (o: Order) => boolean][] = [
+  ["active", "進行中", (o) => !["delivered", "cancelled"].includes(o.status)],
+  ["service", "施工", (o) => o.kind === "service"],
+  ["product", "商品", (o) => o.kind === "product"],
+  ["done", "完了", (o) => o.status === "delivered"],
+  ["all", "すべて", () => true],
+];
+export default async function History(props: PageProps<"/customer/history">) {
+  await connection();
+  const sp = await props.searchParams;
+  const cal = sp.view === "calendar";
+  const tab = sp.tab === "invoice" || TABS.some(([k]) => k === sp.tab) ? String(sp.tab) : "active";
+  const cid = (await requireSession()).customerId;
+  const [orders, items, docs, invoicesAll, customers] = await Promise.all([repo.orders({ customerId: cid }), repo.items(), repo.docs({ customerId: cid }), repo.invoices({ customerId: cid }), repo.customers()]);
+  const invoices = invoicesAll.filter((i) => i.status === "issued");
+  const today = todayJST();
+  const list = tab === "invoice" ? [] : orders.filter(TABS.find(([k]) => k === tab)![2]).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  return (
+    <>
+      <PageHeader title="履歴・予定" desc="ご依頼・ご注文の進み具合、請求書、納品書を確認できます。" />
+      <FilterTabs label="表示の切り替え" items={[{ href: "?view=list", label: "☰ 一覧", active: !cal }, { href: "?view=calendar", label: "▦ カレンダー", active: cal }]} />
+      {cal ? (
+        <Calendar events={toEvents(orders, { customers, hideCustomer: true, hrefFor: (o) => `/customer/history?tab=all#o-${o.id}` })} today={today} emptyText="予定はありません" />
+      ) : (
+        <>
+          <FilterTabs label="絞り込み" items={[...TABS.map(([k, l, p]) => ({ href: `?tab=${k}`, label: l, count: orders.filter(p).length, active: tab === k })), { href: "?tab=invoice", label: "請求書", count: invoices.length, active: tab === "invoice" }]} />
+          {tab === "invoice" ? (
+            <div className="grid grid-cols-1 gap-2">
+              {invoices.length === 0 && <Empty>請求書はまだありません</Empty>}
+              {invoices.map((i) => (
+                <a key={i.id} href={`/api/invoices/${i.id}/pdf`} target="_blank">
+                  <Card className={`grid grid-cols-1 gap-1 text-sm hover:bg-surface2 ${balanceOf(i) > 0 && i.dueDate < today ? "border-accent" : ""}`}>
+                    <div className="flex justify-between"><b>{i.no}</b><span className="text-silver">📄 PDFを開く ›</span></div>
+                    <Row k="ご請求額（税込）" v={yen(i.gross)} />
+                    <Row k="お支払い期限" v={`${i.dueDate}${balanceOf(i) > 0 && i.dueDate < today ? "（⚠ 期限超過）" : ""}`} />
+                    <Row k="未入金" v={balanceOf(i) > 0 ? yen(balanceOf(i)) : "✔ 入金済み"} strong />
+                  </Card>
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2">
+              {list.length === 0 && <Empty>該当する履歴はありません</Empty>}
+              {list.map((o) => (
+                <Card key={o.id} id={`o-${o.id}`} className="grid scroll-mt-20 gap-1 target:border-silver">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs text-muted">{o.kind === "service" ? "🔧 施工" : "🛒 商品"} ・ {o.no} ・ {o.branchName}</div>
+                      <div className="font-semibold">{o.vehicle ? `${o.vehicle} ・ ` : ""}{o.lines.map((l) => `${items.find((i) => i.id === l.itemId)?.name} ×${l.qty}`).join("、")}</div>
+                      <div className="text-sm text-muted">{o.kind === "service" ? "施工日" : "お届け予定"} {o.date ? fmtMD(o.date) : "調整中"}{o.startTime && ` ${o.startTime}〜`} ・ {yen(totals(o).net)}（税抜）</div>
+                    </div>
+                    <StatusBadge s={o.status} />
+                  </div>
+                  {docs.filter((d) => d.orderId === o.id).map((d) => <a key={d.id} href={`/api/documents/${d.id}/pdf`} target="_blank" className="flex min-h-11 items-center text-sm text-silver underline">📄 納品書 {d.no} を開く</a>)}
+                </Card>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
 }

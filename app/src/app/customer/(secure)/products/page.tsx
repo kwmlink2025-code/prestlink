@@ -3,20 +3,22 @@ import { connection } from "next/server";
 import { randomUUID } from "node:crypto";
 import { repo } from "@/lib/repo";
 import { resolvePrice } from "@/lib/pricing";
-import { Card, btnPrimary, input } from "@/components/ui";
+import { Card, PageHeader, input } from "@/components/ui";
+import { todayJST } from "@/lib/dates";
 import { ActionForm } from "@/components/ActionForm";
-import { SubmitButton } from "@/components/SubmitButton";
+import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { placeOrder } from "@/app/actions";
 import { yen } from "@/lib/money";
 
 export default async function Products() {
   await connection();
   const [products, rules, customers, stock] = await Promise.all([repo.items("product"), repo.priceRules(), repo.customers(), repo.stock()]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayJST();
   const sessionCustomerId = (await requireSession()).customerId;
   const c = customers.find((x) => x.id === sessionCustomerId)!;
   return (
-    <ActionForm action={placeOrder} className="grid gap-3 pb-28">
+    <ActionForm action={placeOrder} className="grid grid-cols-1 gap-3 pb-28 md:pb-0">
+      <PageHeader title="商品を注文する" desc="欲しい商品の数量を入力し、いちばん下の「注文を確定する」を押してください。表示価格は御社専用の価格（税抜）です。" />
       <input type="hidden" name="requestKey" value={randomUUID()} />
       {products.map((p) => {
         const r = resolvePrice(p, rules, { customerId: c.id, branchId: c.branches[0], date: today });
@@ -35,14 +37,14 @@ export default async function Products() {
           </Card>
         );
       })}
-      <Card className="grid gap-3">
-        <label className="grid gap-1 text-sm">納品先<select name="branch" className={input}>{c.branches.map((b) => <option key={b}>{b}</option>)}</select></label>
-        <label className="grid gap-1 text-sm">納品希望日<input name="date" type="date" min={today} required className={input} /></label>
-        <label className="grid gap-1 text-sm">配送方法<select name="method" className={input}><option value="own">自社配達</option><option value="courier">宅配便</option></select></label>
-        <label className="grid gap-1 text-sm">備考<textarea name="note" rows={2} className={input} /></label>
+      <Card className="grid grid-cols-1 gap-3">
+        <label className="grid grid-cols-1 gap-1 text-sm">納品先<select name="branch" className={input}>{c.branches.map((b) => <option key={b}>{b}</option>)}</select></label>
+        <label className="grid grid-cols-1 gap-1 text-sm">納品希望日<input name="date" type="date" min={today} required className={input} /></label>
+        <label className="grid grid-cols-1 gap-1 text-sm">配送方法<select name="method" className={input}><option value="own">自社配達</option><option value="courier">宅配便</option></select></label>
+        <label className="grid grid-cols-1 gap-1 text-sm">備考<textarea name="note" rows={2} className={input} /></label>
       </Card>
-      <div className="safe-b fixed inset-x-0 bottom-14 border-t border-line bg-bg p-3 md:static md:border-0 md:p-0">
-        <SubmitButton className={`${btnPrimary} w-full`} pendingText="注文を送信中…">この内容で注文する</SubmitButton>
+      <div className="safe-b fixed inset-x-0 bottom-14 z-10 border-t border-line bg-bg p-3 md:static md:border-0 md:p-0">
+        <ConfirmSubmit full pendingText="注文を送信中…" confirm={{ title: "この内容で注文を確定しますか？", points: ["数量を入力した商品を注文します", "金額は御社専用価格でサーバー側で計算されます", "注文後は「履歴・予定」で進み具合を確認できます"], note: "注文後の変更・取消は担当者にご連絡ください", ok: "注文を確定する" }}>注文を確定する</ConfirmSubmit>
       </div>
     </ActionForm>
   );

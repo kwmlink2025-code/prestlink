@@ -1,36 +1,86 @@
 import { connection } from "next/server";
 import Link from "next/link";
 import { repo } from "@/lib/repo";
-import { Card, Section, StatusBadge } from "@/components/ui";
+import { Card, Section, StatTile, StatusBadge, LinkCard, Empty } from "@/components/ui";
 import { yen } from "@/lib/money";
-import { totals } from "@/lib/order";
+import { balanceOf } from "@/lib/billing";
+import { addDays, endOfMonthJST, fmtMD, monthJST, relDay, todayJST } from "@/lib/dates";
 
 export default async function Dashboard() {
-  await connection(); // 実行時データ(デモのインメモリDB/現在日付)
-  const today = new Date().toISOString().slice(0, 10);
-  const [orders, stock] = await Promise.all([repo.orders(), repo.stock()]);
-  const todays = orders.filter((o) => o.kind === "service" && o.date === today);
-  const todo = [
-    ...orders.filter((o) => o.status === "new").map((o) => ({ id: o.id, text: `新規受付 ${o.no}`, sub: "内容確認・担当選定が必要" })),
-    ...orders.filter((o) => o.assignment === "pending").map((o) => ({ id: o.id, text: `承認待ち ${o.no}`, sub: "提携先の回答待ち" })),
-    ...orders.filter((o) => o.status === "awaiting_receipt").map((o) => ({ id: o.id, text: `サイン/受領未完 ${o.no}`, sub: "納品書未発行" })),
-  ];
+  await connection(); // 実行時データ(現在日付)
+  const today = todayJST();
+  const month = monthJST();
+  const [orders, stock, customers, partners, billable, invoices, statements, cands, sales] = await Promise.all([
+    repo.orders(), repo.stock(), repo.customers(), repo.partners(), repo.billable(endOfMonthJST()), repo.invoices(), repo.statements(), repo.orderCandidates(), repo.sales(),
+  ]);
+  const cName = (id: string) => customers.find((c) => c.id === id)?.name ?? id;
+  const pName = (id?: string) => partners.find((p) => p.id === id)?.name ?? "未割当";
+  const live = orders.filter((o) => o.status !== "cancelled");
+
+  const isNew = live.filter((o) => o.status === "new");
+  const waitPartner = live.filter((o) => o.assignment === "pending");
+  const waitSign = live.filter((o) => o.status === "awaiting_receipt");
+  const noAssign = live.filter((o) => o.kind === "service" && o.status !== "delivered" && (!o.partnerId || !o.date || !o.startTime));
   const low = stock.filter((s) => s.available < (s.item.minStock ?? 0));
-  const sales = orders.filter((o) => o.status === "delivered" || o.status === "awaiting_receipt").reduce((s, o) => s + totals(o).net, 0);
+  const receivable = invoices.filter((i) => i.status === "issued").reduce((s, i) => s + balanceOf(i), 0);
+  const drafts = invoices.filter((i) => i.status === "draft").length;
+  const unpaidFee = statements.filter((s) => s.status === "issued").reduce((a, s) => a + s.total, 0);
+  const monthSales = sales.filter((s) => s.basisDate.startsWith(month)).reduce((a, s) => a + s.net, 0);
+  const upcoming = live.filter((o) => o.date && o.date >= today && o.date <= addDays(today, 1) && o.status !== "delivered")
+    .sort((a, b) => `${a.date}${a.startTime ?? "99"}`.localeCompare(`${b.date}${b.startTime ?? "99"}`));
+  const todayCount = live.filter((o) => o.kind === "service" && o.date === today).length;
+
+  // 要対応リスト: 何が起きていて、次に何をすればよいか
+  const todo = [
+    ...isNew.map((o) => ({ href: `/admin/orders/${o.id}`, title: `新しい${o.kind === "service" ? "施工依頼" : "商品注文"}：${cName(o.customerId)}`, desc: `${o.no} ・ 次にやること：内容を確認して${o.kind === "service" ? "日程調整へ進める" : "受注を承認する"}` })),
+    ...waitSign.map((o) => ({ href: `/admin/orders/${o.id}`, title: `受領サイン待ち：${o.vehicle ?? cName(o.customerId)}`, desc: `${o.no} ・ 担当 ${pName(o.partnerId)} ・ サイン取得で納品書が発行されます` })),
+    ...waitPartner.map((o) => ({ href: `/admin/orders/${o.id}`, title: `提携先の回答待ち：${o.vehicle ?? ""}`, desc: `${o.no} ・ ${pName(o.partnerId)} ・ ${o.date ? fmtMD(o.date) : "日程未定"}` })),
+    ...low.map((s) => ({ href: "/admin/purchasing", title: `在庫不足：${s.item.name}`, desc: `販売可能 ${s.available}（最低 ${s.item.minStock}） ・ 次にやること：発注書を作る` })),
+  ];
+
   return (
     <>
-      <Section title={`要対応（${todo.length + low.length}）`}>
-        {todo.map((t) => <Link key={t.text} href={`/admin/orders/${t.id}`}><Card className="border-accent/60"><div className="font-semibold">⚠ {t.text}</div><div className="text-sm text-muted">{t.sub}</div></Card></Link>)}
-        {low.map((s) => <Link key={s.item.id} href="/admin/inventory"><Card className="border-accent/60"><div className="font-semibold">📦 在庫不足 {s.item.name}</div><div className="text-sm text-muted">現在庫 {s.onHand} / 引当 {s.reserved} / 販売可能 {s.available}（最低 {s.item.minStock}）</div></Card></Link>)}
-        {todo.length + low.length === 0 && <Card className="text-muted">要対応はありません</Card>}
-      </Section>
-      <Section title={`本日の施工（${todays.length}）`}>
-        {todays.map((o) => <Link key={o.id} href={`/admin/orders/${o.id}`}><Card className="flex items-center justify-between"><div><div className="font-semibold">{o.startTime}–{o.endTime} {o.vehicle}</div><div className="text-sm text-muted">{o.place} / 担当 {o.partnerId}</div></div><StatusBadge s={o.status} /></Card></Link>)}
-      </Section>
-      <Section title="今月の指標（デモ）">
-        <div className="grid grid-cols-2 gap-2">
-          <Card><div className="text-xs text-muted">売上（納品完了ベース・税抜）</div><div className="text-xl font-bold">{yen(sales)}</div></Card>
-          <Card><div className="text-xs text-muted">案件数</div><div className="text-xl font-bold">{orders.length}</div></Card>
+      <div className="mb-4">
+        <p className="text-sm text-muted">{fmtMD(today)} ・ 押すと該当の画面へ移動します</p>
+      </div>
+      <div className="mb-6 grid grid-cols-2 gap-2 md:grid-cols-4">
+        <StatTile href="/admin/orders?f=todo" icon="⚠" label="要対応の案件" value={`${isNew.length + waitSign.length + waitPartner.length}件`} sub={`新規${isNew.length}・サイン待ち${waitSign.length}・回答待ち${waitPartner.length}`} alert={isNew.length + waitSign.length > 0} />
+        <StatTile href={`/admin/schedule?view=day&date=${today}`} icon="▦" label="本日の施工" value={`${todayCount}件`} sub="日表示のカレンダーを開く" />
+        <StatTile href="/admin/inventory" icon="📦" label="在庫不足" value={`${low.length}品目`} sub={cands.length > 0 ? `発注候補 ${cands.length}件` : "発注候補なし"} alert={low.length > 0} />
+        <StatTile href="/admin/orders?f=unassigned" icon="👤" label="日程・担当が未定" value={`${noAssign.length}件`} sub="担当者と時間を決める" alert={noAssign.length > 0} />
+        <StatTile href="/admin/billing" icon="¥" label="請求待ち（未請求）" value={`${billable.reduce((a, b) => a + b.count, 0)}件`} sub={drafts > 0 ? `下書き ${drafts}件あり` : "請求書の作成へ"} alert={drafts > 0} />
+        <StatTile href="/admin/billing" icon="⏱" label="売掛金残高" value={yen(receivable)} sub="確定済み請求の未入金" />
+        <StatTile href="/admin/payouts" icon="⇄" label="未払いの委託費" value={yen(unpaidFee)} sub="発行済み・支払前" />
+        <StatTile href="/admin/orders?f=done" icon="📈" label="今月の売上（税抜）" value={yen(monthSales)} sub="納品完了ベース" />
+      </div>
+
+      <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
+        <Section title={`要対応（${todo.length}）`} desc="上から順に処理してください">
+          {todo.length === 0 ? <Empty>✔ 要対応はありません</Empty> : todo.slice(0, 8).map((t) => <LinkCard key={t.title + t.href} href={t.href} title={t.title} desc={t.desc} alert />)}
+          {todo.length > 8 && <Link href="/admin/orders?f=todo" className="text-sm text-silver underline">ほか {todo.length - 8} 件を見る</Link>}
+        </Section>
+        <Section title="今日・明日の予定" more={{ href: "/admin/schedule?view=week", label: "カレンダーで見る" }}>
+          {upcoming.length === 0 && <Empty>今日・明日の予定はありません</Empty>}
+          {upcoming.map((o) => (
+            <Link key={o.id} href={`/admin/orders/${o.id}`}>
+              <Card className="flex items-center justify-between gap-3 hover:bg-surface2">
+                <div className="min-w-0">
+                  <div className="text-xs text-muted">{relDay(o.date!, today)} {fmtMD(o.date!)} ・ {o.kind === "service" ? "施工" : "納品"}</div>
+                  <div className="truncate font-semibold">{o.startTime ? `${o.startTime}–${o.endTime} ` : ""}{o.vehicle ?? cName(o.customerId)}</div>
+                  <div className="truncate text-sm text-muted">{cName(o.customerId)} {o.branchName}{o.kind === "service" && ` ・ 担当 ${pName(o.partnerId)}`}</div>
+                </div>
+                <StatusBadge s={o.status} />
+              </Card>
+            </Link>
+          ))}
+        </Section>
+      </div>
+
+      <Section title="よく使う操作">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+          <LinkCard href="/admin/billing" icon="¥" title="請求書を作る" desc="締め日までの納品分をまとめる" />
+          <LinkCard href="/admin/purchasing" icon="🚚" title="仕入を発注する" desc="発注候補から発注書を作成" />
+          <LinkCard href="/admin/inventory" icon="📦" title="入庫・棚卸を記録" desc="在庫数を正しく保つ" />
         </div>
       </Section>
     </>

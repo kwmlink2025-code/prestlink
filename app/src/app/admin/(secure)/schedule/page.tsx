@@ -1,30 +1,30 @@
 import { connection } from "next/server";
 import { repo } from "@/lib/repo";
-import { Card, Section } from "@/components/ui";
-import { findConflicts, type Slot } from "@/lib/schedule";
+import { PageHeader, Section, LinkCard } from "@/components/ui";
+import { Calendar, type CalView } from "@/components/Calendar";
+import { toEvents } from "@/lib/events";
+import { todayJST } from "@/lib/dates";
 
-export default async function Schedule() {
-  await connection(); // 実行時データ(デモのインメモリDB/現在日付)
-  const orders = (await repo.orders({ kind: "service" })).filter((o) => o.date && o.startTime && o.partnerId);
-  const slots: Slot[] = orders.map((o) => ({ assigneeId: o.partnerId!, date: o.date!, start: o.startTime!, end: o.endTime!, status: o.assignment === "approved" ? "confirmed" : "tentative" }));
-  const days = [...new Set(orders.map((o) => o.date!))].sort();
+const VIEWS = ["month", "week", "day", "list"];
+export default async function Schedule(props: PageProps<"/admin/schedule">) {
+  await connection();
+  const sp = await props.searchParams;
+  const view = VIEWS.includes(String(sp.view)) ? (sp.view as CalView) : undefined;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(sp.date)) ? String(sp.date) : undefined;
+  const [orders, customers, partners] = await Promise.all([repo.orders(), repo.customers(), repo.partners()]);
+  const events = toEvents(orders, { customers, partners, hrefFor: (o) => `/admin/orders/${o.id}` });
+  const undecided = orders.filter((o) => o.kind === "service" && !["delivered", "cancelled"].includes(o.status) && (!o.date || !o.startTime || !o.partnerId));
+  const conflicts = events.filter((e) => e.conflict && !e.cancelled).length;
   return (
     <>
-      {days.map((d) => (
-        <Section key={d} title={d}>
-          {orders.filter((o) => o.date === d).map((o) => {
-            const me = slots[orders.indexOf(o)];
-            const conflict = findConflicts(slots.filter((s) => s !== me), me).length > 0;
-            return (
-              <Card key={o.id} className={conflict ? "border-accent" : ""}>
-                <div className="font-semibold">{o.startTime}–{o.endTime} ／ 担当 {o.partnerId}</div>
-                <div className="text-sm text-muted">{o.vehicle} ・ {o.place}</div>
-                <div className="text-xs">{me.status === "confirmed" ? "✔ 確定" : "⏳ 仮予定"}{conflict && " ・ ⚠ 時間重複/移動時間不足"}</div>
-              </Card>
-            );
-          })}
+      <PageHeader title="予定カレンダー" desc="施工と商品の納品予定。予定を押すと案件の詳細に移動します。" />
+      {(undecided.length > 0 || conflicts > 0) && (
+        <Section title="先に決めること">
+          {conflicts > 0 && <LinkCard href="?view=list" title={`時間が重なっている予定が ${conflicts} 件あります`} desc="一覧表示で ⚠ の付いた予定を確認し、時間か担当者を変更してください" alert />}
+          {undecided.map((o) => <LinkCard key={o.id} href={`/admin/orders/${o.id}`} title={`日程・担当が未定：${o.vehicle ?? o.no}`} desc={`${o.no} ・ ${customers.find((c) => c.id === o.customerId)?.name ?? ""} ・ 希望日 ${o.date ?? "未定"}`} badge="未定" alert />)}
         </Section>
-      ))}
+      )}
+      <Calendar key={`${view}-${date}`} events={events} assignees={partners.map((p) => ({ id: p.id, name: p.name }))} today={todayJST()} initialView={view} initialDate={date} />
     </>
   );
 }

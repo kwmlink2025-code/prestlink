@@ -22,7 +22,7 @@ export function PhotoPicker({ name, label, max = 6 }: { name: string; label: str
     setPhotos((p) => [...p, ...out]); setBusy(null);
   }
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       <div className="text-sm font-semibold">{label}（{photos.length}/{max}）</div>
       <div className="grid grid-cols-3 gap-2">
         {photos.map((p, i) => (
