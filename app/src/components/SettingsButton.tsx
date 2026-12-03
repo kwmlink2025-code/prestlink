@@ -1,7 +1,7 @@
 "use client";
 import { useRef } from "react";
 import { usePrefs } from "./PrefsProvider";
-import type { Prefs } from "@/lib/prefs";
+import { THEMES, type Prefs } from "@/lib/prefs";
 
 function Seg<K extends keyof Prefs>({ label, k, options }: { label: string; k: K; options: [Prefs[K], string][] }) {
   const { prefs, set } = usePrefs();
@@ -33,13 +33,28 @@ export function SettingsButton() {
       <button type="button" onClick={() => ref.current?.showModal()} className="flex min-h-10 items-center gap-1 rounded-md border border-line px-2 text-xs text-fg" aria-haspopup="dialog">
         <span aria-hidden>⚙</span><span>表示設定</span>
       </button>
-      <dialog ref={ref} aria-labelledby="prefs-title" className="m-auto max-h-[90dvh] w-[min(94vw,30rem)] overflow-y-auto rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/70">
+      <dialog ref={ref} aria-labelledby="prefs-title" className="m-auto max-h-[90dvh] w-[min(94vw,30rem)] overflow-y-auto rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-[var(--scrim)]">
         <div className="sticky top-0 flex items-center justify-between border-b border-line bg-surface px-4 py-3">
           <h2 id="prefs-title" className="text-lg font-bold">表示設定</h2>
           <button type="button" onClick={() => ref.current?.close()} className="min-h-10 rounded-md border border-line px-3 text-sm">閉じる</button>
         </div>
         <div className="grid grid-cols-1 gap-5 p-4">
           <p className="text-xs text-muted">変更はすぐに反映され、この端末に保存されます。業務データには影響しません。</p>
+          <fieldset className="grid grid-cols-1 gap-1">
+            <legend className="mb-1 text-sm font-semibold">背景の色</legend>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {THEMES.map((t) => {
+                const on = prefs.theme === t.id;
+                return (
+                  <button key={t.id} type="button" aria-pressed={on} onClick={() => set({ theme: t.id })}
+                    className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-lg border-2 text-sm ${on ? "border-accent font-semibold" : "border-line"}`}>
+                    <span aria-hidden className="flex h-5 w-12 overflow-hidden rounded border border-line"><span className="flex-1" style={{ background: t.bg }} /><span className="flex-1" style={{ background: t.surface }} /></span>
+                    <span>{on && "✔ "}{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
           <Seg label="文字の大きさ" k="textSize" options={[["md", "標準"], ["lg", "大"], ["xl", "特大"]]} />
           <Seg label="表示の詰め具合" k="density" options={[["comfortable", "ゆったり"], ["compact", "詰める"]]} />
           <Seg label="コントラスト" k="contrast" options={[["normal", "標準"], ["high", "はっきり"]]} />

@@ -3,10 +3,11 @@ import type { WorkReport, Doc, SalesRecord, Payable, Photo, Order, Customer, Par
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
 
 /** データ層インターフェース。デモ=インメモリ、本番=Firestore実装に差し替える。 */
-export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo {
+export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo, ScheduleRepo {
   tenant(): { name: string; appName: string };
   orders(filter?: { customerId?: string; partnerId?: string; kind?: Order["kind"] }): Promise<Order[]>;
   order(id: string): Promise<Order | undefined>;
+  /** 提携先の回答。辞退時は自動依頼がオンなら同じ日時で空いている別の提携先へ再依頼する。 */
   respondAssignment(id: string, res: "approved" | "declined"): Promise<void>;
   advance(id: string, status: Order["status"]): Promise<void>;
   createServiceOrder(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; note?: string; channel?: Order["channel"] }): Promise<Order>;
@@ -84,4 +85,23 @@ export interface CatalogRepo {
   /** CSV取り込みの反映(プレビュー確認済みの行のみ)。 */
   importItems(items: _Item[], actor: string): Promise<Result<{ created: number; updated: number }>>;
   auditLogs(limit?: number): Promise<AuditEntry[]>;
+}
+
+import type { Shift, Appointment, BookingSettings, Order as _Order } from "../domain";
+export interface AppointmentInput { id?: string; ownerType: Appointment["ownerType"]; ownerId: string; kind: Appointment["kind"]; title: string; date: string; start?: string; end?: string; place?: string; customerId?: string; note?: string; status?: Appointment["status"] }
+export interface ScheduleRepo {
+  bookingSettings(): Promise<BookingSettings>;
+  saveBookingSettings(s: BookingSettings, actor: string): Promise<Result>;
+  shifts(filter?: { partnerId?: string; from?: string; to?: string }): Promise<Shift[]>;
+  /** シフトをまとめて登録(重複・不正はすべて拒否) */
+  addShifts(partnerId: string, list: { date: string; start: string; end: string; note?: string }[]): Promise<Result<number>>;
+  /** シフトの削除(論理削除)。partnerId を渡すと本人のシフトのみ削除可。 */
+  deleteShift(id: string, partnerId?: string): Promise<Result>;
+  appointments(filter?: { ownerType?: Appointment["ownerType"]; ownerId?: string; from?: string; to?: string }): Promise<Appointment[]>;
+  appointment(id: string): Promise<Appointment | undefined>;
+  saveAppointment(input: AppointmentInput): Promise<Result<Appointment>>;
+  /** 予約枠から施工を申し込む。空きをサーバーで再確認し、自動で提携先へ依頼(回答待ち)。requestKeyで二重送信を防止。 */
+  bookService(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; start: string; note?: string; requestKey: string; today: string; nowMin: number }): Promise<Result<_Order>>;
+  /** 管理者が日時と担当を決めて提携先に依頼する(回答待ち)。force=trueでシフト外・重複でも依頼。 */
+  assignService(orderId: string, partnerId: string, date: string, start: string, force?: boolean): Promise<Result<_Order>>;
 }

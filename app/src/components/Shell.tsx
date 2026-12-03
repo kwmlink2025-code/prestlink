@@ -47,6 +47,7 @@ export function Shell({ role, nav, menu, area, viewer, children }: { role: strin
             <h1 className="truncate text-lg font-semibold">{current?.label ?? "PrestLink"}</h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Link href={`/${area}/account`} aria-label="アカウント（ID・パスワード）" className="flex min-h-10 items-center gap-1 rounded-md border border-line px-2 text-xs"><span aria-hidden>👤</span><span className="hidden sm:inline">アカウント</span></Link>
             <SettingsButton />
             <form action={logout}><input type="hidden" name="area" value={area} /><button className="min-h-10 rounded-md border border-line px-2 text-xs">ログアウト</button></form>
           </div>

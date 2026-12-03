@@ -11,6 +11,13 @@
   --accent: #e5322d; /* 赤 */
   --pad: 1rem; /* カード内の余白(表示設定の「詰め具合」で変わる) */
 }
+/* 表示設定: 背景色(テーマ)。色はすべてCSS変数経由で使う */
+:root { --sun: #fca5a5; --sat: #7dd3fc; --scrim: rgb(0 0 0 / 0.7); }
+html[data-theme="charcoal"] { --bg: #1b1c1f; --surface: #25272b; --surface-2: #2f3136; --border: #3d4046; }
+html[data-theme="navy"] { --bg: #0b1220; --surface: #131c2e; --surface-2: #1b2640; --border: #2a3754; --muted: #a3adc2; }
+html[data-theme="light"] { --bg: #f4f5f7; --surface: #ffffff; --surface-2: #eef0f3; --border: #d5d8de; --fg: #15171a; --muted: #5b6170; --silver: #3a3f48; --accent: #d42620; --sun: #c62828; --sat: #1565c0; --scrim: rgb(0 0 0 / 0.45); color-scheme: light; }
+html:not([data-theme="light"]) { color-scheme: dark; }
+html[data-theme="light"][data-contrast="high"] { --muted: #2f343c; --border: #9aa0aa; --silver: #1f2329; }
 /* 表示設定: 文字の大きさ(rem基準のため全体が拡大される) */
 html[data-text="lg"] { font-size: 112.5%; }
 html[data-text="xl"] { font-size: 125%; }
@@ -28,6 +35,8 @@ html[data-contrast="high"] { --muted: #d4d7dc; --border: #5a5a63; --silver: #e5e
   --color-muted: var(--muted);
   --color-silver: var(--silver);
   --color-accent: var(--accent);
+  --color-sun: var(--sun);
+  --color-sat: var(--sat);
   --font-sans: var(--font-geist-sans), "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
 body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); }

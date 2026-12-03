@@ -2,14 +2,16 @@ import { connection } from "next/server";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { repo } from "@/lib/repo";
-import { Card, Section, StatusBadge, PageHeader, Row } from "@/components/ui";
+import { Card, Section, StatusBadge, PageHeader, Row, input } from "@/components/ui";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { ActionForm } from "@/components/ActionForm";
 import { yen } from "@/lib/money";
 import { totals } from "@/lib/order";
-import { fmtYMD } from "@/lib/dates";
 import { advance, deliverOrder } from "@/app/actions";
 import { DocPanel } from "@/components/DocPanel";
+import { assignServiceAction } from "@/app/schedule-actions";
+import { busyOf, slotsForDate, workMinutesOf } from "@/lib/booking";
+import { fmtMD, fmtYMD, nowMinJST, todayJST, toMin } from "@/lib/dates";
 import type { Order } from "@/lib/domain";
 
 const CH: Record<Order["channel"], string> = { app: "アプリ", phone: "電話", fax: "FAX", mail: "メール", other: "その他" };
@@ -17,8 +19,8 @@ function nextStep(o: Order): { text: string; link?: { href: string; label: strin
   const svc = o.kind === "service";
   switch (o.status) {
     case "new": return { text: svc ? "依頼内容を確認し、問題なければ「日程調整へ進める」を押してください。" : "在庫を確認し、問題なければ「受注を承認する」を押してください。" };
-    case "scheduling": return { text: "日程と担当者を決めて、提携先に作業を依頼します。（担当割当の画面は今後追加予定）" };
-    case "pending_approval": return { text: "提携先の承認を待っています。回答があると「施工確定」になります。" };
+    case "scheduling": return { text: "日時と担当する提携先を決めて、作業を依頼してください（下の「日時と担当を決めて提携先に依頼する」）。", link: { href: "#assign", label: "日時と担当を決める" } };
+    case "pending_approval": return { text: "提携先の承認を待っています。承認されると「施工確定」、辞退された場合は空いている別の提携先に自動で再依頼します。" };
     case "confirmed": return svc ? { text: "施工日に提携先が作業を開始します。対応は不要です。" } : { text: "商品を届けたら「納品完了にする」を押してください。在庫が減ります。" };
     case "in_progress": return { text: "提携先が施工中です。完了報告と受領サインを待っています。" };
     case "awaiting_receipt": return { text: "提携先が受領サインを取得すると、納品書が自動で発行されます。" };
@@ -30,6 +32,7 @@ function nextStep(o: Order): { text: string; link?: { href: string; label: strin
 export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
   await connection();
   const { id } = await props.params;
+  const sp = await props.searchParams;
   const o = await repo.order(id);
   if (!o) notFound();
   const [items, partners, stock, report, docs, customers] = await Promise.all([repo.items(), repo.partners(), repo.stock(), repo.report(id), repo.docs({ orderId: id }), repo.customers()]);
@@ -37,6 +40,19 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
   const c = customers.find((x) => x.id === o.customerId);
   const t = totals(o);
   const next = nextStep(o);
+  // ---- 日時と担当を決める(施工・未確定のとき) ----
+  const canAssign = o.kind === "service" && ["new", "reviewing", "scheduling", "pending_approval"].includes(o.status);
+  const today = todayJST();
+  const aDate = /^\d{4}-\d{2}-\d{2}$/.test(String(sp.d)) ? String(sp.d) : o.date && o.date >= today ? o.date : today;
+  let byPartner: [string, string[]][] = [];
+  let dur = 0;
+  if (canAssign) {
+    const [settings, allOrders, appts, shifts] = await Promise.all([repo.bookingSettings(), repo.orders({ kind: "service" }), repo.appointments({ ownerType: "partner", from: aDate, to: aDate }), repo.shifts({ from: aDate, to: aDate })]);
+    const item = items.find((i) => i.id === o.lines[0].itemId)!;
+    dur = o.startTime && o.endTime ? toMin(o.endTime) - toMin(o.startTime) : workMinutesOf(item, settings);
+    const slots = slotsForDate({ date: aDate, durationMin: dur, shifts, busy: busyOf(allOrders.filter((x) => x.id !== o.id), appts), settings, nowMin: aDate === today ? nowMinJST() : undefined });
+    byPartner = partners.map((pt) => [pt.id, slots.filter((sl) => sl.partnerIds.includes(pt.id)).map((sl) => sl.start)] as [string, string[]]).filter(([, st]) => st.length > 0);
+  }
   const open = o.status !== "cancelled" && o.status !== "delivered";
   return (
     <>
@@ -107,6 +123,41 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
             </div>}
           </Card>
         </Section>
+      )}
+
+      {canAssign && (
+        <section id="assign" className="mb-6 scroll-mt-20">
+          <h3 className="mb-1 text-sm font-semibold text-silver">日時と担当を決めて提携先に依頼する</h3>
+          <p className="mb-2 text-xs text-muted">シフトに空きがある提携先と開始時間を表示しています（作業時間 約{Math.round(dur / 6) / 10}時間・前後の移動時間を考慮）。依頼すると提携先の回答待ちになります。</p>
+          <Card className="grid grid-cols-1 gap-3">
+            <form className="flex items-end gap-2" action={`#assign`}>
+              <label className="grid flex-1 grid-cols-1 gap-1 text-sm">日付<input name="d" type="date" defaultValue={aDate} min={today} className={input} /></label>
+              <button className="min-h-12 shrink-0 rounded-lg border border-line bg-surface2 px-4 font-semibold">空きを表示</button>
+            </form>
+            {byPartner.length === 0 && <p className="rounded-lg border border-line p-3 text-sm text-muted">{fmtMD(aDate)} に空いている提携先はいません。別の日付を選ぶか、下の「シフト外で依頼する」を使ってください。</p>}
+            {byPartner.map(([pid, starts]) => (
+              <ActionForm key={pid} action={assignServiceAction} className="grid grid-cols-1 gap-2 rounded-lg border border-line p-2 sm:grid-cols-[1fr_auto] sm:items-end">
+                <input type="hidden" name="orderId" value={o.id} /><input type="hidden" name="partnerId" value={pid} /><input type="hidden" name="date" value={aDate} />
+                <label className="grid grid-cols-1 gap-1 text-sm"><span><b>{partners.find((x) => x.id === pid)?.name}</b>　空き {starts.length}枠</span>
+                  <select name="start" className={input} defaultValue={o.date === aDate && o.startTime && starts.includes(o.startTime) ? o.startTime : starts[0]}>{starts.map((t) => <option key={t} value={t}>{t} 開始</option>)}</select></label>
+                <ConfirmSubmit confirm={{ title: `${partners.find((x) => x.id === pid)?.name} に依頼しますか？`, points: [`${fmtMD(aDate)} の選んだ時間で作業を依頼します`, "提携先の回答待ちになり、承認されると施工確定になります", o.partnerId && o.partnerId !== pid ? "現在の依頼先からは外れます" : "取引先の画面にも日時が表示されます"], ok: "依頼する" }}>この提携先に依頼</ConfirmSubmit>
+              </ActionForm>
+            ))}
+            <details className="rounded-lg border border-line p-2">
+              <summary className="min-h-10 cursor-pointer py-2 text-sm text-muted">シフト外・時間指定で依頼する（例外）</summary>
+              <ActionForm action={assignServiceAction} className="grid grid-cols-1 gap-2 pt-2">
+                <input type="hidden" name="orderId" value={o.id} />
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="grid grid-cols-1 gap-1 text-xs">提携先<select name="partnerId" className={input}>{partners.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+                  <label className="grid grid-cols-1 gap-1 text-xs">日付<input name="date" type="date" defaultValue={aDate} required className={input} /></label>
+                  <label className="grid grid-cols-1 gap-1 text-xs">開始<input name="start" type="time" step={900} defaultValue={o.startTime ?? "09:00"} required className={input} /></label>
+                </div>
+                <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" name="force" className="h-5 w-5" />シフト外・他の予定と重なっていても依頼する</label>
+                <ConfirmSubmit tone="ghost" confirm={{ title: "指定した日時で依頼しますか？", points: ["指定した提携先・日時で作業を依頼します", "チェックを入れた場合、シフト外や時間の重なりがあっても依頼します"], ok: "依頼する" }}>指定した日時で依頼する</ConfirmSubmit>
+              </ActionForm>
+            </details>
+          </Card>
+        </section>
       )}
 
       <DocPanel docs={docs} defaultTo={c?.email} />

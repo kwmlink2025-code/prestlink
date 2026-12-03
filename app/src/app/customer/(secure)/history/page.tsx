@@ -30,6 +30,7 @@ export default async function History(props: PageProps<"/customer/history">) {
   return (
     <>
       <PageHeader title="履歴・予定" desc="ご依頼・ご注文の進み具合、請求書、納品書を確認できます。" />
+      {sp.done === "request" && <p role="status" className="mb-4 rounded-lg border border-silver p-3 text-sm">✔ 施工依頼を受け付けました。施工スタッフが承認すると「施工確定」になります。</p>}
       <FilterTabs label="表示の切り替え" items={[{ href: "?view=list", label: "☰ 一覧", active: !cal }, { href: "?view=calendar", label: "▦ カレンダー", active: cal }]} />
       {cal ? (
         <Calendar events={toEvents(orders, { customers, hideCustomer: true, hrefFor: (o) => `/customer/history?tab=all#o-${o.id}` })} today={today} emptyText="予定はありません" />

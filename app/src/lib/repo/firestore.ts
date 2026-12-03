@@ -1,7 +1,7 @@
 import "server-only";
 import type { Firestore, Transaction, DocumentReference } from "firebase-admin/firestore";
 import type { Repo, Result } from "./types";
-import type { Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
+import type { Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
 import { resolvePrice } from "../pricing";
 import { linesHash } from "../hash";
 import { totals } from "../order";
@@ -9,6 +9,8 @@ import { jstDate } from "../money";
 import { candidates, ORDER_LIMIT_YEN, MAX_QTY } from "../purchase";
 import { validateItem } from "../catalog";
 import { eligiblePayables, summarizeStatement } from "../payout";
+import { DEFAULT_BOOKING, busyOf, decideBooking, reassignCandidate, checkAssign, validateShift, validateBookingSettings, validateAppointment, workMinutesOf } from "../booking";
+import { toMin } from "../dates";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
@@ -72,6 +74,17 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
     };
   }
 
+  // ---- 予定・予約の共通処理 ----
+  const settingsRef = () => col("settings").doc("booking");
+  const readSettings = async (tx?: Transaction): Promise<BookingSettings> => ({ ...DEFAULT_BOOKING, ...((tx ? await tx.get(settingsRef()) : await settingsRef().get()).data() ?? {}) });
+  /** その日の予約判定に必要なデータ(トランザクション内で読む) */
+  async function dayData(tx: Transaction, date: string) {
+    const [os, ss, as, settings] = await Promise.all([
+      tx.get(col("orders").where("date", "==", date)), tx.get(col("shifts").where("date", "==", date)), tx.get(col("appointments").where("date", "==", date)), readSettings(tx),
+    ]);
+    return { orders: os.docs.map((d) => d.data() as Order), shifts: ss.docs.map((d) => d.data() as Shift).filter((x) => !x.deleted), appointments: as.docs.map((d) => d.data() as Appointment), settings };
+  }
+
   const repo: Repo = {
     tenant: () => ({ name: "KWM LINK デモ事業者", appName: "PrestLink" }),
     async orders(f) {
@@ -83,7 +96,11 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
       await db.runTransaction(async (tx) => {
         const o = asOrder(await tx.get(orderRef(id)));
         if (!o || o.assignment !== "pending") return; // 冪等
-        tx.update(orderRef(id), res === "approved" ? { assignment: "approved", status: "confirmed" } : { assignment: "none", partnerId: null, status: "scheduling" });
+        if (res === "approved") { tx.update(orderRef(id), { assignment: "approved", status: "confirmed" }); return; }
+        const declinedBy = [...new Set([...(o.declinedBy ?? []), o.partnerId!])];
+        const day = o.date ? await dayData(tx, o.date) : undefined;
+        const next = day ? reassignCandidate({ ...o, declinedBy }, day.shifts, day.orders, day.appointments, day.settings) : undefined;
+        tx.update(orderRef(id), next ? { declinedBy, partnerId: next, assignment: "pending", status: "pending_approval" } : { declinedBy, assignment: "none", partnerId: null, status: "scheduling" });
       });
     },
     async advance(id, status) {
@@ -540,6 +557,104 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
       return ok({ created, updated });
     },
     async auditLogs(limit = 50) { return (await col("auditLogs").orderBy("at", "desc").limit(limit).get()).docs.map((d) => d.data() as AuditEntry); },
+    // ---- 予定・予約 ----
+    async bookingSettings() { return readSettings(); },
+    async saveBookingSettings(x, actor) {
+      const e = validateBookingSettings(x); if (e) return fail(e);
+      await db.runTransaction(async (tx) => { const before = await readSettings(tx); tx.set(settingsRef(), x); audit(tx, { actor, action: "settings.booking", target: "booking", before, after: x }); });
+      return ok(undefined);
+    },
+    async shifts(f) {
+      let q: FirebaseFirestore.Query = col("shifts");
+      if (f?.partnerId) q = q.where("partnerId", "==", f.partnerId);
+      return (await q.get()).docs.map((d) => d.data() as Shift).filter((x) => !x.deleted && (!f?.from || x.date >= f.from) && (!f?.to || x.date <= f.to)).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
+    },
+    async addShifts(partnerId, list) {
+      if (!(await masters()).partners.some((p) => p.id === partnerId)) return fail("提携先が見つかりません");
+      if (list.length === 0 || list.length > 120) return fail("登録するシフトは1〜120件にしてください");
+      return db.runTransaction(async (tx) => {
+        const lock = col("shiftLocks").doc(partnerId); await tx.get(lock); // 同じ提携先の同時登録を直列化
+        const work = (await tx.get(col("shifts").where("partnerId", "==", partnerId))).docs.map((d) => d.data() as Shift);
+        const add: Shift[] = [];
+        for (const x of list) { const e = validateShift(x, [...work, ...add]); if (e) return fail(e); const ref = col("shifts").doc(); add.push({ id: ref.id, partnerId, date: x.date, start: x.start, end: x.end, note: x.note, createdAt: nowIso() }); }
+        add.forEach((x) => tx.set(col("shifts").doc(x.id), x));
+        tx.set(lock, { at: nowIso() });
+        return ok(add.length);
+      });
+    },
+    async deleteShift(id, partnerId) {
+      return db.runTransaction(async (tx) => {
+        const x = (await tx.get(col("shifts").doc(id))).data() as Shift | undefined;
+        if (!x || x.deleted || (partnerId && x.partnerId !== partnerId)) return fail("シフトが見つかりません");
+        tx.update(col("shifts").doc(id), { deleted: true }); return ok(undefined);
+      });
+    },
+    async appointments(f) {
+      let q: FirebaseFirestore.Query = col("appointments");
+      if (f?.ownerId) q = q.where("ownerId", "==", f.ownerId);
+      return (await q.get()).docs.map((d) => d.data() as Appointment).filter((a) => (!f?.ownerType || a.ownerType === f.ownerType) && (!f?.from || a.date >= f.from) && (!f?.to || a.date <= f.to)).sort((a, b) => `${a.date}${a.start ?? ""}`.localeCompare(`${b.date}${b.start ?? ""}`));
+    },
+    async appointment(id) { return (await col("appointments").doc(id).get()).data() as Appointment | undefined; },
+    async saveAppointment(i) {
+      const e = validateAppointment(i); if (e) return fail(e);
+      if (i.ownerType === "partner" && !(await masters()).partners.some((p) => p.id === i.ownerId)) return fail("提携先が見つかりません");
+      const now = nowIso();
+      const data = { ownerType: i.ownerType, ownerId: i.ownerType === "admin" ? "admin" : i.ownerId, kind: i.kind, title: i.title.trim(), date: i.date, start: i.start || null, end: i.end || null, place: i.place ?? null, customerId: i.customerId || null, note: i.note ?? null };
+      return db.runTransaction(async (tx) => {
+        if (i.id) {
+          const ref = col("appointments").doc(i.id); const cur = (await tx.get(ref)).data() as Appointment | undefined;
+          if (!cur) return fail("予定が見つかりません");
+          const next = { ...cur, ...data, status: i.status ?? cur.status, updatedAt: now } as Appointment; tx.set(ref, next); return ok(next);
+        }
+        const ref = col("appointments").doc();
+        const a = { id: ref.id, ...data, status: "planned", createdAt: now, updatedAt: now } as Appointment; tx.set(ref, a); return ok(a);
+      });
+    },
+    async bookService(i) {
+      const m = await masters();
+      const item = m.items.find((x) => x.id === i.itemId);
+      const c = m.customers.find((x) => x.id === i.customerId);
+      if (!c || !c.branches.includes(i.branchName)) return fail("店舗が正しくありません");
+      if (!i.vehicle.trim()) return fail("車種を入力してください");
+      if (!/^[A-Za-z0-9-]{8,64}$/.test(i.requestKey)) return fail("リクエストが不正です");
+      return db.runTransaction(async (tx) => {
+        const keyRef = col("requestKeys").doc(i.requestKey);
+        const prev = await tx.get(keyRef);
+        if (prev.exists) return ok(asOrder(await tx.get(orderRef(prev.data()!.orderId)))!); // 二重送信
+        const lock = col("slotLocks").doc(i.date); await tx.get(lock); // 同じ日の同時予約を直列化(二重予約防止)
+        const day = await dayData(tx, i.date);
+        const d = decideBooking({ item, date: i.date, start: i.start, today: i.today, nowMin: i.nowMin, shifts: day.shifts, busy: busyOf(day.orders, day.appointments), settings: day.settings });
+        if (!d.ok) return d;
+        const n = await nextSeq(tx, "service");
+        const id = String(1000 + n);
+        const o: Order = {
+          id, no: `${c.code}-2026-${id.padStart(5, "0")}`, kind: "service", customerId: i.customerId, branchName: i.branchName, channel: "app",
+          status: d.value.partnerId ? "pending_approval" : "new", assignment: d.value.partnerId ? "pending" : "none", partnerId: d.value.partnerId,
+          invoiced: false, paid: false, vehicle: i.vehicle.trim(), plate: i.plate, date: i.date, startTime: i.start, endTime: d.value.end, place: `${c.name} ${i.branchName}`,
+          note: i.note, feeSnapshot: item!.partnerFee, bookedAt: nowIso(), lines: [lineOf(m, i.itemId, 1, { customerId: i.customerId, branchName: i.branchName, date: i.date })], seq: Date.now(),
+        };
+        tx.set(orderRef(id), o); tx.set(keyRef, { orderId: id, at: nowIso() }); tx.set(lock, { at: nowIso() });
+        return ok(o);
+      });
+    },
+    async assignService(orderId, partnerId, date, start, force) {
+      const m = await masters();
+      if (!m.partners.some((p) => p.id === partnerId)) return fail("提携先が見つかりません");
+      return db.runTransaction(async (tx) => {
+        const o = asOrder(await tx.get(orderRef(orderId)));
+        if (!o || o.kind !== "service" || ["delivered", "cancelled", "in_progress", "awaiting_receipt"].includes(o.status)) return fail("この案件は担当を変更できません");
+        const lock = col("slotLocks").doc(date); await tx.get(lock);
+        const day = await dayData(tx, date);
+        const item = m.items.find((x) => x.id === o.lines[0].itemId)!;
+        const dur = o.startTime && o.endTime ? toMin(o.endTime) - toMin(o.startTime) : workMinutesOf(item, day.settings);
+        const r = checkAssign({ partnerId, date, start, durationMin: dur, orderId, shifts: day.shifts, orders: day.orders, appointments: day.appointments, settings: day.settings, force });
+        if (!r.ok) return r;
+        const c = m.customers.find((x) => x.id === o.customerId);
+        const next: Order = { ...o, partnerId, date, startTime: start, endTime: r.value.end, assignment: "pending", status: "pending_approval", feeSnapshot: o.feeSnapshot ?? item.partnerFee, place: o.place ?? `${c?.name ?? ""} ${o.branchName}`, declinedBy: (o.declinedBy ?? []).filter((x) => x !== partnerId) };
+        tx.set(orderRef(orderId), next); tx.set(lock, { at: nowIso() });
+        return ok(next);
+      });
+    },
     async customers() { return (await masters()).customers; },
     async partners() { return (await masters()).partners; },
     async items(kind) { return (await masters()).items.filter((i) => !kind || i.kind === kind); },
@@ -549,7 +664,7 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
 }
 
 /** デモデータ投入(冪等: 既存tenantは上書き)。マスター・注文・初期在庫。 */
-export async function seedTenant(db: Firestore, tenantId: string, data: { suppliers?: Supplier[]; customers: Customer[]; partners: Partner[]; items: Item[]; priceRules: PriceRule[]; orders: Order[]; movements: Movement[] }) {
+export async function seedTenant(db: Firestore, tenantId: string, data: { shifts?: Shift[]; appointments?: Appointment[]; suppliers?: Supplier[]; customers: Customer[]; partners: Partner[]; items: Item[]; priceRules: PriceRule[]; orders: Order[]; movements: Movement[] }) {
   const T = db.collection("tenants").doc(tenantId);
   const batch = db.bulkWriter();
   batch.set(T, { name: "KWM LINK デモ事業者", createdAt: nowIso() });
@@ -559,6 +674,8 @@ export async function seedTenant(db: Firestore, tenantId: string, data: { suppli
   data.items.forEach((x) => batch.set(T.collection("items").doc(x.id), x));
   data.priceRules.forEach((x) => batch.set(T.collection("priceRules").doc(x.id), x));
   data.orders.forEach((x, i) => batch.set(T.collection("orders").doc(x.id), { ...x, seq: i + 1 }));
+  (data.shifts ?? []).forEach((x) => batch.set(T.collection("shifts").doc(x.id), x));
+  (data.appointments ?? []).forEach((x) => batch.set(T.collection("appointments").doc(x.id), x));
   const bal = new Map<string, number>();
   data.movements.forEach((m) => { batch.set(T.collection("movements").doc(m.id), m); bal.set(m.itemId, (bal.get(m.itemId) ?? 0) + m.qty); });
   bal.forEach((onHand, id) => batch.set(T.collection("inventory").doc(id), { onHand }));

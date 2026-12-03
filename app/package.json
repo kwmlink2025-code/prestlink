@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:firestore": "TEST_BACKEND=firestore vitest run",
     "seed:users": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed-users.mts",
-    "seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed-firestore.mts"
+    "seed": "NODE_OPTIONS=--conditions=react-server tsx scripts/seed-firestore.mts",
+    "user:set": "NODE_OPTIONS=--conditions=react-server tsx scripts/set-user.mts"
   },
   "dependencies": {
     "@expo-google-fonts/noto-sans-jp": "^0.4.4",

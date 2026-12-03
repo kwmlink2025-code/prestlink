@@ -27,3 +27,5 @@ export function relDay(d: string, today: string) {
   if (diff === -1) return "昨日";
   return diff > 0 ? `${diff}日後` : `${-diff}日前`;
 }
+/** 日本時間の現在時刻(0時からの分) */
+export const nowMinJST = (now: Date = new Date()) => { const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false }).format(now).split(":").map(Number); return (h % 24) * 60 + m; };

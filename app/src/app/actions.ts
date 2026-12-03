@@ -31,7 +31,7 @@ export async function createRequest(formData: FormData) {
   redirect("/customer/history");
 }
 
-export type FormState = { error?: string } | undefined;
+export type FormState = { error?: string; ok?: string } | undefined;
 
 export async function placeOrder(_prev: FormState, formData: FormData): Promise<FormState> {
   await requireArea("customer");
@@ -199,7 +199,7 @@ export async function saveItemAction(_p: FormState, f: FormData): Promise<FormSt
   await requireArea("admin");
   const n = (k: string) => (String(f.get(k) ?? "").trim() === "" ? undefined : Number(f.get(k)));
   const code = String(f.get("code") ?? "").trim();
-  const item = { id: `it_${code}`, code, kind: f.get("kind") === "service" ? "service" : "product", name: String(f.get("name") ?? "").trim(), listPrice: n("listPrice") as number, standardPrice: n("standardPrice") as number, cost: n("cost") as number, taxRate: n("taxRate") as number, unit: String(f.get("unit") ?? "").trim(), minStock: n("minStock"), targetStock: n("targetStock") } as import("@/lib/domain").Item;
+  const item = { id: `it_${code}`, code, kind: f.get("kind") === "service" ? "service" : "product", name: String(f.get("name") ?? "").trim(), listPrice: n("listPrice") as number, standardPrice: n("standardPrice") as number, cost: n("cost") as number, taxRate: n("taxRate") as number, unit: String(f.get("unit") ?? "").trim(), minStock: n("minStock"), targetStock: n("targetStock"), workMinutes: n("workMinutes"), partnerFee: n("partnerFee") } as import("@/lib/domain").Item;
   const errs = validateItem(item);
   if (errs.length) return { error: errs.join(" / ") };
   const res = await repo.saveItem(item, "admin");

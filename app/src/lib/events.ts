@@ -25,3 +25,18 @@ export function toEvents(orders: Order[], opts: { customers: Customer[]; partner
     };
   });
 }
+
+import type { Appointment, Shift } from "./domain";
+import { APPOINTMENT_KIND } from "./domain";
+/** 商談などの予定をカレンダー用に変換 */
+export function appointmentEvents(list: Appointment[], hrefFor: (a: Appointment) => string): CalEvent[] {
+  return list.map((a) => ({
+    id: `ap-${a.id}`, date: a.date, start: a.start, end: a.end, href: hrefFor(a), kind: "meeting" as const,
+    title: `${APPOINTMENT_KIND[a.kind]}：${a.title}`, sub: a.place, statusLabel: a.status === "done" ? "完了" : a.status === "cancelled" ? "取消" : "予定",
+    cancelled: a.status === "cancelled", done: a.status === "done", assigneeId: a.ownerType === "partner" ? a.ownerId : "admin",
+  }));
+}
+/** シフトをカレンダー用に変換(受付できる時間帯) */
+export function shiftEvents(list: Shift[], hrefFor: (s: Shift) => string, nameOf?: (id: string) => string): CalEvent[] {
+  return list.map((s) => ({ id: `sh-${s.id}`, date: s.date, start: s.start, end: s.end, href: hrefFor(s), kind: "shift" as const, title: `シフト${nameOf ? ` ${nameOf(s.partnerId)}` : ""}`, statusLabel: "受付可", assigneeId: s.partnerId }));
+}

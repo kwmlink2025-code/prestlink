@@ -30,3 +30,6 @@
 
 ## データ配置（概要）
 `tenants/{t}` 配下: settings, customers/{c}/branches, contacts, products, serviceMenus, priceRules, orders/{o}/items, assignments, schedules, workReports, signatures, deliveries, inventoryMovements, inventoryBalances, invoices, payments, partnerPayables, documents, notifications, jobs, auditLogs, counters。`users/{uid}` にプロフィール(テナント・役割)。
+
+## 予約・予定（2026-12-03 追加）
+`tenants/{t}` 配下に追加: `shifts`(提携先のシフト・論理削除), `appointments`(商談など), `settings/booking`(予約の設定), `slotLocks/{date}`(同じ日の予約処理を直列化して二重予約を防ぐ), `shiftLocks/{partnerId}`。予約は requestKeys で二重送信を防止。検索は `date ==` / `partnerId ==` の単一条件のみ(複合インデックス不要)。

@@ -19,7 +19,7 @@ export default async function PartnerHome() {
   await connection();
   const today = todayJST();
   const pid = (await requireSession()).partnerId;
-  const [mine, pay, sts] = await Promise.all([repo.orders({ partnerId: pid }), repo.payables(pid), repo.statements({ partnerId: pid })]);
+  const [mine, pay, sts, shifts] = await Promise.all([repo.orders({ partnerId: pid }), repo.payables(pid), repo.statements({ partnerId: pid }), repo.shifts({ partnerId: pid, from: today, to: addDays(today, 13) })]);
   const live = mine.filter((o) => o.status !== "cancelled" && o.assignment !== "declined");
   const pending = live.filter((o) => o.assignment === "pending");
   const todays = live.filter((o) => o.date === today && o.assignment === "approved").sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""));
@@ -40,6 +40,7 @@ export default async function PartnerHome() {
           <Link href={nextAction(focus).href} className="mt-3 flex min-h-12 items-center justify-center rounded-lg bg-accent font-semibold text-white">{nextAction(focus).label} ›</Link>
         </Card>
       )}
+      {shifts.length === 0 && <div className="mb-4"><LinkCard href="/partner/shifts" icon="🕘" title="2週間以内のシフトが未登録です" desc="シフトを登録すると、その時間に施工の予約が入るようになります" alert badge="要登録" /></div>}
       <div className="mb-6 grid grid-cols-2 gap-2 md:grid-cols-4">
         <StatTile href="/partner/requests?tab=pending" icon="✉" label="回答待ちの依頼" value={`${pending.length}件`} sub="承認か辞退を選んでください" alert={pending.length > 0} />
         <StatTile href={`/partner/schedule?view=day&date=${today}`} icon="▦" label="本日の作業" value={`${todays.length}件`} sub="今日の予定を開く" />

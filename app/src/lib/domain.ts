@@ -26,6 +26,8 @@ export interface Item {
   minStock?: number; // 在庫は台帳から算出(stockフィールドは持たない)
   supplierId?: string; targetStock?: number; orderUnit?: number;
   stdMaterials?: { itemId: string; qty: number }[]; // 施工メニューごとの標準使用量
+  workMinutes?: number; // 施工メニューの作業時間(分)。予約枠の計算に使う
+  partnerFee?: number; // 施工メニューの標準委託費(税抜)。予約時の委託費スナップショットに使う
 }
 
 export type WorkStatus =
@@ -71,6 +73,8 @@ export interface Order {
   partnerId?: string;
   assignment?: "none" | "pending" | "approved" | "declined";
   feeSnapshot?: number; // 委託費スナップショット
+  declinedBy?: string[]; // 辞退した提携先(自動の再依頼で除外)
+  bookedAt?: string; // 取引先が予約枠から申し込んだ日時
   invoiced: boolean;
   paid: boolean;
   note?: string;
@@ -137,3 +141,24 @@ export interface PurchaseOrder {
   lines: POLine[]; total: number; requestKey: string; createdAt: string; orderedAt?: string; cancelReason?: string; receiptKeys: string[];
 }
 export interface AuditEntry { id: string; at: string; actor: string; action: string; target: string; before?: unknown; after?: unknown; reason?: string }
+
+// ---- 予定・予約 ----
+/** 提携先のシフト(施工を受け付けられる時間帯)。削除は論理削除。 */
+export interface Shift { id: string; partnerId: string; date: string; start: string; end: string; note?: string; deleted?: boolean; createdAt: string }
+export type AppointmentKind = "meeting" | "visit" | "internal" | "private" | "other";
+export const APPOINTMENT_KIND: Record<AppointmentKind, string> = { meeting: "商談", visit: "訪問・外出", internal: "社内・打合せ", private: "私用(予約不可)", other: "その他" };
+/** 施工以外の予定(商談など)。担当者が提携先の場合、その時間は予約枠から除外される。 */
+export interface Appointment {
+  id: string; ownerType: "admin" | "partner"; ownerId: string; // 管理者は "admin"、提携先は partnerId
+  kind: AppointmentKind; title: string; date: string; start?: string; end?: string; place?: string; customerId?: string; note?: string;
+  status: "planned" | "done" | "cancelled"; createdAt: string; updatedAt: string;
+}
+/** 予約受付の設定(テナント単位) */
+export interface BookingSettings {
+  slotMinutes: number; // 開始時刻の刻み
+  travelMinutes: number; // 前後の作業との間に空ける時間(移動・準備)
+  leadDays: number; // 何日後から予約を受け付けるか(0=当日可)
+  horizonDays: number; // 何日先まで受け付けるか
+  defaultWorkMinutes: number; // 作業時間が未設定の施工メニューの標準時間
+  autoAssign: boolean; // 予約時に空いている提携先へ自動で依頼する
+}

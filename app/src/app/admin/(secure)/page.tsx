@@ -3,6 +3,7 @@ import Link from "next/link";
 import { repo } from "@/lib/repo";
 import { Card, Section, StatTile, StatusBadge, LinkCard, Empty } from "@/components/ui";
 import { yen } from "@/lib/money";
+import { APPOINTMENT_KIND } from "@/lib/domain";
 import { balanceOf } from "@/lib/billing";
 import { addDays, endOfMonthJST, fmtMD, monthJST, relDay, todayJST } from "@/lib/dates";
 
@@ -10,8 +11,8 @@ export default async function Dashboard() {
   await connection(); // 実行時データ(現在日付)
   const today = todayJST();
   const month = monthJST();
-  const [orders, stock, customers, partners, billable, invoices, statements, cands, sales] = await Promise.all([
-    repo.orders(), repo.stock(), repo.customers(), repo.partners(), repo.billable(endOfMonthJST()), repo.invoices(), repo.statements(), repo.orderCandidates(), repo.sales(),
+  const [appts, orders, stock, customers, partners, billable, invoices, statements, cands, sales] = await Promise.all([
+    repo.appointments({ from: today, to: addDays(today, 1) }), repo.orders(), repo.stock(), repo.customers(), repo.partners(), repo.billable(endOfMonthJST()), repo.invoices(), repo.statements(), repo.orderCandidates(), repo.sales(),
   ]);
   const cName = (id: string) => customers.find((c) => c.id === id)?.name ?? id;
   const pName = (id?: string) => partners.find((p) => p.id === id)?.name ?? "未割当";
@@ -59,8 +60,9 @@ export default async function Dashboard() {
           {todo.length === 0 ? <Empty>✔ 要対応はありません</Empty> : todo.slice(0, 8).map((t) => <LinkCard key={t.title + t.href} href={t.href} title={t.title} desc={t.desc} alert />)}
           {todo.length > 8 && <Link href="/admin/orders?f=todo" className="text-sm text-silver underline">ほか {todo.length - 8} 件を見る</Link>}
         </Section>
-        <Section title="今日・明日の予定" more={{ href: "/admin/schedule?view=week", label: "カレンダーで見る" }}>
-          {upcoming.length === 0 && <Empty>今日・明日の予定はありません</Empty>}
+        <Section title="今日・明日の予定（施工・納品・商談）" more={{ href: "/admin/schedule?view=week", label: "カレンダーで見る" }}>
+          {upcoming.length === 0 && appts.filter((a) => a.status !== "cancelled").length === 0 && <Empty>今日・明日の予定はありません</Empty>}
+          {appts.filter((a) => a.status !== "cancelled").map((a) => <LinkCard key={a.id} href={`/admin/schedule/appointments/${a.id}`} icon="🗓" title={`${relDay(a.date, today)} ${a.start ? `${a.start}–${a.end} ` : "終日 "}${a.title}`} desc={`${APPOINTMENT_KIND[a.kind]} ・ ${a.ownerType === "admin" ? "自分" : pName(a.ownerId)}${a.place ? ` ・ ${a.place}` : ""}`} />)}
           {upcoming.map((o) => (
             <Link key={o.id} href={`/admin/orders/${o.id}`}>
               <Card className="flex items-center justify-between gap-3 hover:bg-surface2">
@@ -78,6 +80,8 @@ export default async function Dashboard() {
 
       <Section title="よく使う操作">
         <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+          <LinkCard href="/admin/schedule/new" icon="🗓" title="商談などの予定を追加" desc="自分や提携先の予定を登録" />
+          <LinkCard href="/admin/shifts" icon="🕘" title="シフトを確認・登録" desc="予約を受け付ける時間" />
           <LinkCard href="/admin/billing" icon="¥" title="請求書を作る" desc="締め日までの納品分をまとめる" />
           <LinkCard href="/admin/purchasing" icon="🚚" title="仕入を発注する" desc="発注候補から発注書を作成" />
           <LinkCard href="/admin/inventory" icon="📦" title="入庫・棚卸を記録" desc="在庫数を正しく保つ" />

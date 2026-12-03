@@ -11,7 +11,7 @@ export default async function More() {
   return (
     <>
       <PageHeader title="メニュー" desc="すべての画面と設定です。押すとその画面に移動します。" />
-      {ADMIN_MENU.filter((g) => g.title !== "その他").map((g) => (
+      {ADMIN_MENU.map((g) => ({ ...g, items: g.items.filter((n) => n.href !== "/admin/more") })).filter((g) => g.items.length > 0).map((g) => (
         <Section key={g.title} title={g.title}>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {g.items.map((n) => <LinkCard key={n.href} href={n.href} icon={n.icon} title={n.label} desc={n.desc} badge={n.href === "/admin/inventory" && low > 0 ? `不足 ${low}` : undefined} alert={n.href === "/admin/inventory" && low > 0} />)}

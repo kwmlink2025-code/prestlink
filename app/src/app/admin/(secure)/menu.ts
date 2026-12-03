@@ -4,7 +4,8 @@ export const ADMIN_MENU: MenuGroup[] = [
   { title: "毎日の業務", items: [
     { href: "/admin", label: "ホーム", icon: "⌂", desc: "要対応・本日の予定・指標" },
     { href: "/admin/orders", label: "受注・依頼", icon: "▤", desc: "施工依頼と商品注文の一覧・処理" },
-    { href: "/admin/schedule", label: "予定カレンダー", icon: "▦", desc: "施工・納品の予定を月/週/日で確認" },
+    { href: "/admin/schedule", label: "予定カレンダー", icon: "▦", desc: "施工・納品・商談の予定を月/週/日で確認・追加" },
+    { href: "/admin/shifts", label: "シフト管理", icon: "🕘", desc: "提携先の受付可能な時間（予約枠のもと）" },
   ] },
   { title: "お金", items: [
     { href: "/admin/billing", label: "請求・入金", icon: "¥", desc: "請求書の作成・確定、入金の消込、売掛金" },
@@ -17,5 +18,8 @@ export const ADMIN_MENU: MenuGroup[] = [
   ] },
   { title: "その他", items: [
     { href: "/admin/more", label: "メニュー・設定", icon: "☰", desc: "全メニュー、取引先別価格、他画面の確認" },
+    { href: "/admin/settings", label: "予約の設定", icon: "⚙", desc: "予約の受付期間・移動時間・自動依頼" },
+    { href: "/admin/users", label: "アカウント管理", icon: "👥", desc: "利用者のパスワード・IDの再設定" },
+    { href: "/admin/account", label: "自分のアカウント", icon: "👤", desc: "自分のログインID・パスワードの変更" },
   ] },
 ];

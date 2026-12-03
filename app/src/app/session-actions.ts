@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { ALLOWED, COOKIE, signRole, authBackend, type Role } from "@/lib/session";
 import { adminAuth } from "@/lib/firebase/admin";
 import { getSession } from "@/lib/auth";
+import { toLoginEmail } from "@/lib/accounts";
 import type { FormState } from "./actions";
 
 const HOME: Record<Role, string> = { admin: "/admin", partner: "/partner", customer: "/customer" };
@@ -18,9 +19,9 @@ const SESSION_MS = 8 * 60 * 60 * 1000;
 /** Firebase Auth: メール+パスワード → IDトークン → 役割/テナントを検証 → セッションCookie */
 export async function passwordLogin(_prev: FormState, formData: FormData): Promise<FormState> {
   const area = String(formData.get("area")) as Role;
-  const email = String(formData.get("email") ?? "").trim();
+  const email = toLoginEmail(String(formData.get("email") ?? "")) ?? ""; // 短いID(例: admin)も可
   const password = String(formData.get("password") ?? "");
-  const GENERIC = { error: "メールアドレスまたはパスワードが正しくありません" };
+  const GENERIC = { error: "IDまたはパスワードが正しくありません" };
   if (!(area in HOME) || !email || !password) return GENERIC;
   const key = process.env.FIREBASE_WEB_API_KEY;
   if (!key) return { error: "ログイン設定が未完了です（管理者に連絡してください）" };

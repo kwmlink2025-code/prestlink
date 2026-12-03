@@ -26,11 +26,13 @@ export default async function Products() {
           {f("name", "名称", { required: true })}
           <div className="grid grid-cols-3 gap-2">{f("listPrice", "定価", { type: "number", inputMode: "numeric", required: true })}{f("standardPrice", "標準販売価格", { type: "number", inputMode: "numeric", required: true })}{f("cost", "仕入原価", { type: "number", inputMode: "numeric", required: true })}</div>
           <div className="grid grid-cols-4 gap-2">{f("taxRate", "税率", { type: "number", inputMode: "numeric", defaultValue: 10 })}{f("unit", "単位", { required: true, defaultValue: "本" })}{f("minStock", "最低在庫", { type: "number", inputMode: "numeric" })}{f("targetStock", "適正在庫", { type: "number", inputMode: "numeric" })}</div>
+          <div className="grid grid-cols-2 gap-2">{f("workMinutes", "作業時間(分)・施工のみ", { type: "number", inputMode: "numeric", placeholder: "例 180" })}{f("partnerFee", "標準委託費(円)・施工のみ", { type: "number", inputMode: "numeric", placeholder: "例 14000" })}</div>
+          <p className="text-xs text-muted">作業時間は予約枠の計算に、標準委託費は予約時の提携先への委託費に使います。既存の商品を更新するときは、今の値も入力してください（空欄にすると未設定になります）。</p>
           <ConfirmSubmit full confirm={{ title: "商品マスターに保存しますか？", points: ["新しいコードなら追加、既存のコードなら内容を上書きします", "変更前と変更後の内容が監査ログに残ります", "確定済みの注文・請求の金額は変わりません"], ok: "保存する" }}>✔ 商品マスターに保存する</ConfirmSubmit>
         </ActionForm></Card>
       </Section>
       <Section title={`登録済み（${items.length}）`}>
-        {items.map((i) => <Card key={i.id} className="flex justify-between gap-2 text-sm"><div className="min-w-0"><div className="truncate font-semibold">{i.name}</div><div className="text-xs text-muted">{i.code} ・ {i.kind === "product" ? "商品" : "施工"} ・ 原価 {yen(i.cost)}</div></div><div className="shrink-0 text-right"><div>{yen(i.standardPrice)}</div><div className="text-xs text-muted">定価 {yen(i.listPrice)}</div></div></Card>)}
+        {items.map((i) => <Card key={i.id} className="flex justify-between gap-2 text-sm"><div className="min-w-0"><div className="truncate font-semibold">{i.name}</div><div className="text-xs text-muted">{i.code} ・ {i.kind === "product" ? "商品" : "施工"} ・ 原価 {yen(i.cost)}{i.kind === "service" && ` ・ 作業 ${i.workMinutes ?? "未設定"}分 ・ 委託費 ${i.partnerFee != null ? yen(i.partnerFee) : "未設定"}`}</div></div><div className="shrink-0 text-right"><div>{yen(i.standardPrice)}</div><div className="text-xs text-muted">定価 {yen(i.listPrice)}</div></div></Card>)}
       </Section>
       <Section title="変更の履歴（監査ログ・新しい順）">
         {logs.length === 0 && <Card className="text-muted">まだありません</Card>}

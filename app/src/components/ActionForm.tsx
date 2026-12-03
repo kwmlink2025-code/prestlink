@@ -9,6 +9,7 @@ export function ActionForm({ action, children, className }: { action: (p: FormSt
     <form action={run} className={className}>
       {children}
       {state?.error && <p role="alert" className="mt-2 rounded-md border border-accent p-2 text-sm text-accent">⚠ {state.error}</p>}
+      {state?.ok && <p role="status" className="mt-2 rounded-md border border-silver p-2 text-sm">✔ {state.ok}</p>}
     </form>
   );
 }

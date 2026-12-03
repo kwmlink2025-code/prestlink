@@ -39,7 +39,7 @@ export function ConfirmSubmit({ children, hint, confirm, tone = "primary", name,
       )}
       {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
       {confirm && (
-        <dialog ref={dlg} className="m-auto w-[min(92vw,28rem)] rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-black/70">
+        <dialog ref={dlg} className="m-auto w-[min(92vw,28rem)] rounded-xl border border-line bg-surface p-0 text-fg backdrop:bg-[var(--scrim)]">
           <div className="grid grid-cols-1 gap-3 p-5">
             <h2 className="text-lg font-bold">{confirm.title}</h2>
             {confirm.points && confirm.points.length > 0 && (

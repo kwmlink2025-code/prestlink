@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { PrefsProvider } from "@/components/PrefsProvider";
-import { PREFS_COOKIE, parsePrefs } from "@/lib/prefs";
+import { PREFS_COOKIE, THEMES, parsePrefs } from "@/lib/prefs";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,7 +15,10 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-export const viewport = { themeColor: "#0a0a0b", viewportFit: "cover" as const };
+export async function generateViewport() {
+  const prefs = parsePrefs((await cookies()).get(PREFS_COOKIE)?.value);
+  return { themeColor: THEMES.find((t) => t.id === prefs.theme)?.bg ?? "#0a0a0b", viewportFit: "cover" as const };
+}
 export const metadata: Metadata = {
   title: "PrestLink",
   description: "コーティング事業統合管理システム",
@@ -27,6 +30,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="ja"
+      data-theme={prefs.theme}
       data-text={prefs.textSize}
       data-density={prefs.density}
       data-contrast={prefs.contrast}

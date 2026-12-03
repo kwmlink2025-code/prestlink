@@ -30,6 +30,8 @@ export function validateItem(i: Partial<Item>): string[] {
   if (!i.unit) e.push("単位は必須");
   if (i.kind === "product") for (const [k, label] of [["minStock", "最低在庫"], ["targetStock", "適正在庫"]] as const) if (i[k] != null && (!Number.isInteger(i[k]) || (i[k] as number) < 0)) e.push(`${label}は0以上の整数`);
   if (i.minStock != null && i.targetStock != null && i.targetStock < i.minStock) e.push("適正在庫は最低在庫以上");
+  if (i.workMinutes != null && (!Number.isInteger(i.workMinutes) || i.workMinutes < 15 || i.workMinutes > 720)) e.push("作業時間は15〜720分の整数");
+  if (i.partnerFee != null && (!Number.isInteger(i.partnerFee) || i.partnerFee < 0)) e.push("標準委託費は0以上の整数(円)");
   return e;
 }
 export interface ImportRow { line: number; item?: Item; errors: string[]; action: "create" | "update" | "unchanged" | "error"; changes: string[] }
@@ -51,7 +53,7 @@ export function previewItems(text: string, existing: Item[]): { rows: ImportRow[
     const min = col(r, "最低在庫"), tgt = col(r, "適正在庫");
     const prev = existing.find((x) => x.code === code);
     const item = { id: prev?.id ?? `it_${code}`, code, kind, name: col(r, "名称"), listPrice: int(col(r, "定価")), standardPrice: int(col(r, "標準販売価格")), cost: int(col(r, "仕入原価")), taxRate: int(col(r, "税率")), unit: col(r, "単位"),
-      minStock: min === "" ? undefined : int(min), targetStock: tgt === "" ? undefined : int(tgt), supplierId: prev?.supplierId, orderUnit: prev?.orderUnit, stdMaterials: prev?.stdMaterials } as Item;
+      minStock: min === "" ? undefined : int(min), targetStock: tgt === "" ? undefined : int(tgt), supplierId: prev?.supplierId, orderUnit: prev?.orderUnit, stdMaterials: prev?.stdMaterials, workMinutes: prev?.workMinutes, partnerFee: prev?.partnerFee } as Item;
     const errors = validateItem(item);
     if (seen.has(code)) errors.push("CSV内でコードが重複しています");
     if (prev && prev.kind !== kind) errors.push("既存商品の種別は変更できません");

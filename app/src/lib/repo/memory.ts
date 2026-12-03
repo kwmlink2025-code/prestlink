@@ -1,5 +1,5 @@
 import type { Repo } from "./types";
-import type { Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
+import type { Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
 import { linesHash } from "../hash";
 import { totals } from "../order";
 import { jstDate } from "../money";
@@ -8,6 +8,8 @@ import { validateItem } from "../catalog";
 import { eligiblePayables, summarizeStatement } from "../payout";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 import { resolvePrice } from "../pricing";
+import { DEFAULT_BOOKING, busyOf, decideBooking, reassignCandidate, checkAssign, validateShift, validateBookingSettings, validateAppointment, workMinutesOf } from "../booking";
+import { toMin } from "../dates";
 
 const today = jstDate(new Date().toISOString()); // 日本時間の今日
 const plus = (d: number) => jstDate(new Date(Date.now() + d * 864e5).toISOString());
@@ -23,9 +25,9 @@ export const partners: Partner[] = [
 ];
 export const suppliers: Supplier[] = [{ id: "sup1", name: "コーティング資材 株式会社(デモ)", email: "order@supplier-demo.example", leadDays: 3 }];
 export const items: Item[] = [
-  { id: "s1", kind: "service", code: "CT-ULT", name: "ウルトラコート（M）", listPrice: 60000, standardPrice: 48000, cost: 12000, taxRate: 10, unit: "台", stdMaterials: [{ itemId: "p1", qty: 1 }, { itemId: "p3", qty: 1 }] },
-  { id: "s2", kind: "service", code: "CT-STD", name: "スタンダードコート（M）", listPrice: 35000, standardPrice: 28000, cost: 7000, taxRate: 10, unit: "台", stdMaterials: [{ itemId: "p1", qty: 1 }] },
-  { id: "s3", kind: "service", code: "CT-WH", name: "ホイールコート", listPrice: 15000, standardPrice: 12000, cost: 3000, taxRate: 10, unit: "台" },
+  { id: "s1", kind: "service", code: "CT-ULT", name: "ウルトラコート（M）", listPrice: 60000, standardPrice: 48000, cost: 12000, taxRate: 10, unit: "台", workMinutes: 180, partnerFee: 14000, stdMaterials: [{ itemId: "p1", qty: 1 }, { itemId: "p3", qty: 1 }] },
+  { id: "s2", kind: "service", code: "CT-STD", name: "スタンダードコート（M）", listPrice: 35000, standardPrice: 28000, cost: 7000, taxRate: 10, unit: "台", workMinutes: 120, partnerFee: 9000, stdMaterials: [{ itemId: "p1", qty: 1 }] },
+  { id: "s3", kind: "service", code: "CT-WH", name: "ホイールコート", listPrice: 15000, standardPrice: 12000, cost: 3000, taxRate: 10, unit: "台", workMinutes: 60, partnerFee: 4000 },
   { id: "p1", kind: "product", code: "CHM-A", name: "ガラス系コーティング剤 A（100ml）", listPrice: 20000, standardPrice: 18000, cost: 9000, taxRate: 10, unit: "本", minStock: 10, targetStock: 20, orderUnit: 1, supplierId: "sup1" },
   { id: "p2", kind: "product", code: "CHM-B", name: "メンテナンス剤 B（500ml）", listPrice: 8000, standardPrice: 7000, cost: 3500, taxRate: 10, unit: "本", minStock: 8, targetStock: 24, orderUnit: 6, supplierId: "sup1" },
   { id: "p3", kind: "product", code: "CLT-01", name: "マイクロファイバークロス（10枚）", listPrice: 3000, standardPrice: 2600, cost: 1200, taxRate: 10, unit: "袋", minStock: 10, targetStock: 30, orderUnit: 1, supplierId: "sup1" },
@@ -59,6 +61,20 @@ export const seed = (): Order[] => [
   mk({ id: "2001", kind: "product", customerId: "c1", branchName: "横浜店", itemId: "p1", qty: 3, status: "new", date: plus(1), deliveryMethod: "own" }),
   mk({ id: "2002", kind: "product", customerId: "c2", branchName: "本店", itemId: "p2", qty: 5, delivered: 5, status: "delivered", date: plus(-3), invoiced: true, deliveryMethod: "courier" }),
 ];
+/** デモ用シフト: 今日から3週間。B・Cは平日9-18時、Dは月〜土10-19時 */
+export const seedShifts = (): Shift[] => {
+  const out: Shift[] = [];
+  for (let i = 0; i < 21; i++) {
+    const d = plus(i), w = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (w >= 1 && w <= 5) for (const p of ["B", "C"]) out.push({ id: `sh_${p}_${d}`, partnerId: p, date: d, start: "09:00", end: "18:00", createdAt: d });
+    if (w >= 1 && w <= 6) out.push({ id: `sh_D_${d}`, partnerId: "D", date: d, start: "10:00", end: "19:00", createdAt: d });
+  }
+  return out;
+};
+export const seedAppointments = (): Appointment[] => [
+  { id: "ap1", ownerType: "admin", ownerId: "admin", kind: "meeting", title: "新規ディーラー商談（デモ）", date: plus(1), start: "15:00", end: "16:00", place: "先方事務所", status: "planned", createdAt: plus(-1), updatedAt: plus(-1) },
+  { id: "ap2", ownerType: "partner", ownerId: "C", kind: "private", title: "私用のため受付不可", date: plus(3), start: "13:00", end: "18:00", status: "planned", createdAt: plus(-1), updatedAt: plus(-1) },
+];
 export const seedMovements = (): Movement[] => {
   const m = (id: string, itemId: string, type: Movement["type"], qty: number, reason: string, refId?: string): Movement => ({ id, itemId, type, qty, reason, at: plus(-30), refType: refId ? "order" : undefined, refId });
   return [
@@ -67,9 +83,9 @@ export const seedMovements = (): Movement[] => {
   ];
 };
 
-type DB = { orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[] };
-const g = globalThis as typeof globalThis & { __pl6?: DB };
-const db: DB = (g.__pl6 ??= { orders: seed(), movements: seedMovements(), keys: new Map(), seq: 100, reports: new Map(), docs: [], sales: [], payables: [], counters: new Map(), invoices: [], payments: [], claims: new Map(), statements: [], pclaims: new Set(), pos: [], audit: [] });
+type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[] };
+const g = globalThis as typeof globalThis & { __pl7?: DB };
+const db: DB = (g.__pl7 ??= { shifts: seedShifts(), appointments: seedAppointments(), booking: { ...DEFAULT_BOOKING }, orders: seed(), movements: seedMovements(), keys: new Map(), seq: 100, reports: new Map(), docs: [], sales: [], payables: [], counters: new Map(), invoices: [], payments: [], claims: new Map(), statements: [], pclaims: new Set(), pos: [], audit: [] });
 const nid = (p: string) => `${p}${++db.seq}`;
 const onHand = (itemId: string) => db.movements.filter((m) => m.itemId === itemId).reduce((s, m) => s + m.qty, 0);
 const reservedOf = (itemId: string) =>
@@ -106,8 +122,11 @@ export const memoryRepo: Repo = {
   async respondAssignment(id, res) {
     const o = db.orders.find((x) => x.id === id);
     if (!o || o.assignment !== "pending") return; // 冪等: 回答済みは無視
-    if (res === "approved") { o.assignment = "approved"; o.status = "confirmed"; }
-    else { o.assignment = "none"; o.partnerId = undefined; o.status = "scheduling"; }
+    if (res === "approved") { o.assignment = "approved"; o.status = "confirmed"; return; }
+    o.declinedBy = [...new Set([...(o.declinedBy ?? []), o.partnerId!])];
+    const next = reassignCandidate(o, db.shifts, db.orders, db.appointments, db.booking);
+    if (next) { o.partnerId = next; o.assignment = "pending"; o.status = "pending_approval"; } // 別の提携先へ自動で再依頼
+    else { o.assignment = "none"; o.partnerId = undefined; o.status = "scheduling"; } // 管理者対応(例外)
   },
   async advance(id, status) {
     const o = db.orders.find((x) => x.id === id);
@@ -419,6 +438,68 @@ export const memoryRepo: Repo = {
     return { ok: true, value: { created, updated } };
   },
   async auditLogs(limit = 50) { return db.audit.slice(-limit).reverse(); },
+  // ---- 予定・予約 ----
+  async bookingSettings() { return { ...db.booking }; },
+  async saveBookingSettings(x, actor) {
+    const e = validateBookingSettings(x); if (e) return { ok: false, error: e };
+    db.audit.push({ id: nid("a"), at: new Date().toISOString(), actor, action: "settings.booking", target: "booking", before: db.booking, after: x });
+    db.booking = { ...x }; return { ok: true, value: undefined };
+  },
+  async shifts(f) { return db.shifts.filter((x) => !x.deleted && (!f?.partnerId || x.partnerId === f.partnerId) && (!f?.from || x.date >= f.from) && (!f?.to || x.date <= f.to)).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`)); },
+  async addShifts(partnerId, list) {
+    if (!partners.some((p) => p.id === partnerId)) return { ok: false, error: "提携先が見つかりません" };
+    if (list.length === 0 || list.length > 120) return { ok: false, error: "登録するシフトは1〜120件にしてください" };
+    const work = db.shifts.filter((x) => x.partnerId === partnerId);
+    const add: Shift[] = [];
+    for (const x of list) { const e = validateShift(x, [...work, ...add]); if (e) return { ok: false, error: e }; add.push({ id: nid("sh"), partnerId, date: x.date, start: x.start, end: x.end, note: x.note, createdAt: new Date().toISOString() }); }
+    db.shifts.push(...add); return { ok: true, value: add.length };
+  },
+  async deleteShift(id, partnerId) {
+    const x = db.shifts.find((s) => s.id === id && !s.deleted);
+    if (!x || (partnerId && x.partnerId !== partnerId)) return { ok: false, error: "シフトが見つかりません" };
+    x.deleted = true; return { ok: true, value: undefined };
+  },
+  async appointments(f) { return db.appointments.filter((a) => (!f?.ownerType || a.ownerType === f.ownerType) && (!f?.ownerId || a.ownerId === f.ownerId) && (!f?.from || a.date >= f.from) && (!f?.to || a.date <= f.to)).sort((a, b) => `${a.date}${a.start ?? ""}`.localeCompare(`${b.date}${b.start ?? ""}`)); },
+  async appointment(id) { return db.appointments.find((a) => a.id === id); },
+  async saveAppointment(i) {
+    const e = validateAppointment(i); if (e) return { ok: false, error: e };
+    if (i.ownerType === "partner" && !partners.some((p) => p.id === i.ownerId)) return { ok: false, error: "提携先が見つかりません" };
+    const now = new Date().toISOString();
+    const data = { ownerType: i.ownerType, ownerId: i.ownerType === "admin" ? "admin" : i.ownerId, kind: i.kind, title: i.title.trim(), date: i.date, start: i.start || undefined, end: i.end || undefined, place: i.place, customerId: i.customerId || undefined, note: i.note };
+    if (i.id) {
+      const a = db.appointments.find((x) => x.id === i.id); if (!a) return { ok: false, error: "予定が見つかりません" };
+      Object.assign(a, data, { status: i.status ?? a.status, updatedAt: now }); return { ok: true, value: a };
+    }
+    const a: Appointment = { id: nid("ap"), ...data, status: "planned", createdAt: now, updatedAt: now };
+    db.appointments.push(a); return { ok: true, value: a };
+  },
+  async bookService(i) {
+    const prev = db.keys.get(i.requestKey);
+    if (prev) return { ok: true, value: db.orders.find((o) => o.id === prev)! }; // 二重送信は同じ申込を返す
+    const item = items.find((x) => x.id === i.itemId);
+    const c = customers.find((x) => x.id === i.customerId);
+    if (!c || !c.branches.includes(i.branchName)) return { ok: false, error: "店舗が正しくありません" };
+    if (!i.vehicle.trim()) return { ok: false, error: "車種を入力してください" };
+    const d = decideBooking({ item, date: i.date, start: i.start, today: i.today, nowMin: i.nowMin, shifts: db.shifts, busy: busyOf(db.orders, db.appointments), settings: db.booking });
+    if (!d.ok) return d;
+    const o = await memoryRepo.createServiceOrder({ customerId: i.customerId, branchName: i.branchName, itemId: i.itemId, vehicle: i.vehicle.trim(), plate: i.plate, date: i.date, note: i.note });
+    Object.assign(o, { startTime: i.start, endTime: d.value.end, place: `${c.name} ${i.branchName}`, bookedAt: new Date().toISOString(), feeSnapshot: item!.partnerFee },
+      d.value.partnerId ? { partnerId: d.value.partnerId, assignment: "pending", status: "pending_approval" } : {});
+    db.keys.set(i.requestKey, o.id);
+    return { ok: true, value: o };
+  },
+  async assignService(orderId, partnerId, date, start, force) {
+    const o = db.orders.find((x) => x.id === orderId);
+    if (!o || o.kind !== "service" || ["delivered", "cancelled", "in_progress", "awaiting_receipt"].includes(o.status)) return { ok: false, error: "この案件は担当を変更できません" };
+    if (!partners.some((p) => p.id === partnerId)) return { ok: false, error: "提携先が見つかりません" };
+    const item = items.find((x) => x.id === o.lines[0].itemId)!;
+    const dur = o.startTime && o.endTime ? toMin(o.endTime) - toMin(o.startTime) : workMinutesOf(item, db.booking);
+    const r = checkAssign({ partnerId, date, start, durationMin: dur, orderId, shifts: db.shifts, orders: db.orders, appointments: db.appointments, settings: db.booking, force });
+    if (!r.ok) return r;
+    Object.assign(o, { partnerId, date, startTime: start, endTime: r.value.end, assignment: "pending", status: "pending_approval", feeSnapshot: o.feeSnapshot ?? item.partnerFee, place: o.place ?? `${customers.find((c) => c.id === o.customerId)?.name ?? ""} ${o.branchName}` });
+    o.declinedBy = (o.declinedBy ?? []).filter((x) => x !== partnerId);
+    return { ok: true, value: o };
+  },
   async customers() { return customers; },
   async partners() { return partners; },
   async items(kind) { return items.filter((i) => !kind || i.kind === kind); },
