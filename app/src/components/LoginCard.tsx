@@ -10,10 +10,11 @@ const NOTICE: Record<string, string> = {
   id: "ログインIDを変更しました。新しいIDでログインしてください。",
 };
 
-export function LoginCard({ role, title, hint, notice }: { role: Role; title: string; hint: string; notice?: string }) {
+export function LoginCard({ role, title, hint, notice, banner }: { role: Role; title: string; hint: string; notice?: string; banner?: React.ReactNode }) {
   const firebase = authBackend() === "firebase";
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-4 p-6">
+      {banner}
       <h1 className="text-center text-3xl font-bold">Prest<span className="text-accent">Link</span></h1>
       {notice && NOTICE[notice] && <p role="status" className="rounded-md border border-silver p-3 text-sm">✔ {NOTICE[notice]}</p>}
       <Card>

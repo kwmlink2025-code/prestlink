@@ -1,7 +1,7 @@
 import "server-only";
 import type { Firestore, Transaction, DocumentReference } from "firebase-admin/firestore";
 import type { Repo, Result } from "./types";
-import type { Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
+import type { Banner, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
 import { resolvePrice } from "../pricing";
 import { linesHash } from "../hash";
 import { totals } from "../order";
@@ -10,6 +10,7 @@ import { candidates, ORDER_LIMIT_YEN, MAX_QTY } from "../purchase";
 import { validateItem } from "../catalog";
 import { eligiblePayables, summarizeStatement } from "../payout";
 import { DEFAULT_BOOKING, busyOf, decideBooking, reassignCandidate, checkAssign, validateShift, validateBookingSettings, validateAppointment, workMinutesOf } from "../booking";
+import { validateBanner, forAudit, MAX_BANNERS } from "../banner";
 import { toMin } from "../dates";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 
@@ -557,6 +558,32 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
       return ok({ created, updated });
     },
     async auditLogs(limit = 50) { return (await col("auditLogs").orderBy("at", "desc").limit(limit).get()).docs.map((d) => d.data() as AuditEntry); },
+    // ---- バナー ----
+    async banners() { return (await col("banners").get()).docs.map((d) => d.data() as Banner).filter((b) => !b.deleted).sort((a, b) => a.order - b.order); },
+    async saveBanner(input, actor) {
+      const e = validateBanner(input); if (e) return fail(e);
+      const ref = input.id ? col("banners").doc(input.id) : col("banners").doc();
+      return db.runTransaction(async (tx) => {
+        const before = (await tx.get(ref)).data() as Banner | undefined;
+        if (input.id && (!before || before.deleted)) return fail("バナーが見つかりません");
+        if (!input.id && (await tx.get(col("banners"))).docs.filter((d) => !d.data().deleted).length >= MAX_BANNERS) return fail(`バナーは${MAX_BANNERS}件までです`);
+        // Firestoreは undefined を保存できないので取り除く
+        const next = JSON.parse(JSON.stringify({ ...input, id: ref.id, updatedAt: nowIso() })) as Banner;
+        tx.set(ref, next);
+        audit(tx, JSON.parse(JSON.stringify({ actor, action: "banner.save", target: ref.id, before: before && forAudit(before), after: forAudit(next) })));
+        return ok(next);
+      });
+    },
+    async deleteBanner(id, actor) {
+      const ref = col("banners").doc(id);
+      return db.runTransaction(async (tx) => {
+        const b = (await tx.get(ref)).data() as Banner | undefined;
+        if (!b || b.deleted) return fail("バナーが見つかりません");
+        tx.set(ref, { ...b, deleted: true, updatedAt: nowIso() });
+        audit(tx, { actor, action: "banner.delete", target: id, before: JSON.parse(JSON.stringify(forAudit(b))) });
+        return ok(undefined);
+      });
+    },
     // ---- 予定・予約 ----
     async bookingSettings() { return readSettings(); },
     async saveBookingSettings(x, actor) {

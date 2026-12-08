@@ -1,5 +1,5 @@
 import type { Repo } from "./types";
-import type { Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
+import type { Banner, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
 import { linesHash } from "../hash";
 import { totals } from "../order";
 import { jstDate } from "../money";
@@ -9,6 +9,7 @@ import { eligiblePayables, summarizeStatement } from "../payout";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 import { resolvePrice } from "../pricing";
 import { DEFAULT_BOOKING, busyOf, decideBooking, reassignCandidate, checkAssign, validateShift, validateBookingSettings, validateAppointment, workMinutesOf } from "../booking";
+import { validateBanner, forAudit, MAX_BANNERS } from "../banner";
 import { toMin } from "../dates";
 
 const today = jstDate(new Date().toISOString()); // 日本時間の今日
@@ -83,7 +84,7 @@ export const seedMovements = (): Movement[] => {
   ];
 };
 
-type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[] };
+type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[]; banners?: Banner[] };
 const g = globalThis as typeof globalThis & { __pl7?: DB };
 const db: DB = (g.__pl7 ??= { shifts: seedShifts(), appointments: seedAppointments(), booking: { ...DEFAULT_BOOKING }, orders: seed(), movements: seedMovements(), keys: new Map(), seq: 100, reports: new Map(), docs: [], sales: [], payables: [], counters: new Map(), invoices: [], payments: [], claims: new Map(), statements: [], pclaims: new Set(), pos: [], audit: [] });
 const nid = (p: string) => `${p}${++db.seq}`;
@@ -438,6 +439,27 @@ export const memoryRepo: Repo = {
     return { ok: true, value: { created, updated } };
   },
   async auditLogs(limit = 50) { return db.audit.slice(-limit).reverse(); },
+  // ---- バナー ----
+  async banners() { return (db.banners ?? []).filter((b) => !b.deleted).sort((a, b) => a.order - b.order); },
+  async saveBanner(input, actor) {
+    const e = validateBanner(input); if (e) return { ok: false, error: e };
+    const list = (db.banners ??= []);
+    const i = list.findIndex((b) => b.id === input.id && !b.deleted);
+    if (input.id && i < 0) return { ok: false, error: "バナーが見つかりません" };
+    if (!input.id && list.filter((b) => !b.deleted).length >= MAX_BANNERS) return { ok: false, error: `バナーは${MAX_BANNERS}件までです` };
+    const before = list[i];
+    const next: Banner = { ...input, id: before?.id ?? nid("bn"), updatedAt: new Date().toISOString() };
+    if (before) list[i] = next; else list.push(next);
+    db.audit.push({ id: nid("a"), at: next.updatedAt, actor, action: "banner.save", target: next.id, before: before && forAudit(before), after: forAudit(next) });
+    return { ok: true, value: next };
+  },
+  async deleteBanner(id, actor) {
+    const b = (db.banners ?? []).find((x) => x.id === id && !x.deleted);
+    if (!b) return { ok: false, error: "バナーが見つかりません" };
+    b.deleted = true; b.updatedAt = new Date().toISOString();
+    db.audit.push({ id: nid("a"), at: b.updatedAt, actor, action: "banner.delete", target: id, before: forAudit(b) });
+    return { ok: true, value: undefined };
+  },
   // ---- 予定・予約 ----
   async bookingSettings() { return { ...db.booking }; },
   async saveBookingSettings(x, actor) {

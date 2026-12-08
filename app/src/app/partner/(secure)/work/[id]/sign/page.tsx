@@ -31,7 +31,11 @@ export default async function Sign(props: PageProps<"/partner/work/[id]/sign">) 
         <ul className="mt-2 grid grid-cols-1 gap-1 text-sm">{o.lines.map((l) => <li key={l.itemId} className="flex justify-between"><span>{items.find((i) => i.id === l.itemId)?.name} ×{l.qty}</span>{c.showAmountsOnNote && <span>{yen(l.unitPrice * l.qty)}</span>}</li>)}</ul>
         {c.showAmountsOnNote && <div className="mt-2 flex justify-between border-t border-line pt-2 font-bold"><span>合計（税込）</span><span>{yen(t.gross)}</span></div>}
       </Card>
-      <label className="grid grid-cols-1 gap-1 text-sm">受領者名<input name="receiverName" required className={input} placeholder="例：青木 太郎" autoComplete="off" /></label>
+      <div className="grid grid-cols-1 gap-1 text-sm">
+        <span>受領者（請求書の宛名・自動）</span>
+        <div className="flex min-h-12 items-center rounded-lg border border-line bg-surface px-3 font-semibold">{c.billTo ?? c.name}</div>
+      </div>
+      <label className="grid grid-cols-1 gap-1 text-sm">受け取った方のお名前（任意）<input name="receiverPerson" maxLength={40} className={input} placeholder="例：青木（空欄でも可）" autoComplete="off" /></label>
       <SignaturePad />
       <p className="text-xs text-muted">サインは受領確認の記録です。サイン後に明細が変更された場合、このサインは流用されません。</p>
       <div className="safe-b fixed inset-x-0 bottom-14 z-10 border-t border-line bg-bg p-3 md:static md:border-0 md:p-0">

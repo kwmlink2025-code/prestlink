@@ -3,7 +3,7 @@ import type { WorkReport, Doc, SalesRecord, Payable, Photo, Order, Customer, Par
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
 
 /** データ層インターフェース。デモ=インメモリ、本番=Firestore実装に差し替える。 */
-export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo, ScheduleRepo {
+export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo, ScheduleRepo, BannerRepo {
   tenant(): { name: string; appName: string };
   orders(filter?: { customerId?: string; partnerId?: string; kind?: Order["kind"] }): Promise<Order[]>;
   order(id: string): Promise<Order | undefined>;
@@ -104,4 +104,13 @@ export interface ScheduleRepo {
   bookService(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; start: string; note?: string; requestKey: string; today: string; nowMin: number }): Promise<Result<_Order>>;
   /** 管理者が日時と担当を決めて提携先に依頼する(回答待ち)。force=trueでシフト外・重複でも依頼。 */
   assignService(orderId: string, partnerId: string, date: string, start: string, force?: boolean): Promise<Result<_Order>>;
+}
+
+import type { Banner } from "../domain";
+import type { BannerInput } from "../banner";
+export interface BannerRepo {
+  /** 削除済みを除く全件(表示順) */
+  banners(): Promise<Banner[]>;
+  saveBanner(input: BannerInput, actor: string): Promise<Result<Banner>>;
+  deleteBanner(id: string, actor: string): Promise<Result>;
 }

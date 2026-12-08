@@ -34,8 +34,8 @@ export function WorkWizard({ id, mats, action }: { id: string; mats: Mat[]; acti
       {state?.error && <p role="alert" className="mt-3 rounded-md border border-accent p-2 text-sm text-accent">⚠ {state.error}</p>}
       <div className="safe-b fixed inset-x-0 bottom-14 z-10 grid grid-cols-2 gap-2 border-t border-line bg-bg p-3 md:static md:mt-4 md:border-0 md:p-0">
         <button type="button" onClick={() => setStep(Math.max(0, step - 1))} disabled={step === 0 || pending} className={btnGhost}>‹ 戻る</button>
-        {step < 3 ? <button type="button" onClick={() => setStep(step + 1)} className={btnPrimary}>次へ：{STEPS[step + 1]} ›</button>
-          : <button disabled={pending} className={btnPrimary}>{pending ? "送信中…" : "✔ 完了報告を送信 → 受領サインへ"}</button>}
+        {step < 3 ? <button key="next" type="button" onClick={() => setStep(step + 1)} className={btnPrimary}>次へ：{STEPS[step + 1]} ›</button>
+          : <button key="submit" type="submit" disabled={pending} className={btnPrimary}>{pending ? "送信中…" : "✔ 完了報告を送信 → 受領サインへ"}</button>}
       </div>
     </form>
   );

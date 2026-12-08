@@ -88,7 +88,13 @@ export async function submitWorkReport(_prev: FormState, formData: FormData): Pr
 export async function signDelivery(_prev: FormState, formData: FormData): Promise<FormState> {
   await requireArea("partner");
   const id = String(formData.get("id"));
-  const res = await repo.signAndDeliver(id, (await requireSession()).partnerId, { signatureDataUrl: String(formData.get("signature") ?? ""), receiverName: String(formData.get("receiverName") ?? "") });
+  // 受領者名は取引先(請求書の宛名)をサーバー側で決める。受け取った方の氏名は任意で添える。
+  const o = await repo.order(id);
+  const c = o && (await repo.customers()).find((x) => x.id === o.customerId);
+  if (!c) return { error: "取引先が見つかりません" };
+  const person = String(formData.get("receiverPerson") ?? "").trim().slice(0, 40);
+  const company = c.billTo ?? c.name;
+  const res = await repo.signAndDeliver(id, (await requireSession()).partnerId, { signatureDataUrl: String(formData.get("signature") ?? ""), receiverName: person ? `${company}（${person}）` : company });
   if (!res.ok) return { error: res.error };
   revalidatePath("/", "layout");
   redirect(`/partner/requests/${id}`);

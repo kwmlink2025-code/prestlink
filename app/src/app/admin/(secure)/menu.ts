@@ -18,6 +18,7 @@ export const ADMIN_MENU: MenuGroup[] = [
   ] },
   { title: "その他", items: [
     { href: "/admin/more", label: "メニュー・設定", icon: "☰", desc: "全メニュー、取引先別価格、他画面の確認" },
+    { href: "/admin/banners", label: "バナー・広告", icon: "📣", desc: "取引先の画面に出すお知らせ・広告" },
     { href: "/admin/settings", label: "予約の設定", icon: "⚙", desc: "予約の受付期間・移動時間・自動依頼" },
     { href: "/admin/users", label: "アカウント管理", icon: "👥", desc: "利用者のパスワード・IDの再設定" },
     { href: "/admin/account", label: "自分のアカウント", icon: "👤", desc: "自分のログインID・パスワードの変更" },

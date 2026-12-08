@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { repo } from "@/lib/repo";
 import { resolvePrice } from "@/lib/pricing";
 import { Card, PageHeader, input } from "@/components/ui";
+import { AdBanner } from "@/components/AdBanner";
 import { ActionForm } from "@/components/ActionForm";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { BookingPicker } from "@/components/BookingPicker";
@@ -25,6 +26,8 @@ export default async function Req() {
   const avail = Object.fromEntries(services.map((s) => [s.id, Object.fromEntries(Object.entries(availability({ today, nowMin: nowMinJST(), durationMin: workMinutesOf(s, settings), shifts, busy, settings })).map(([d, sl]) => [d, sl.map((x) => x.start)]))]));
   const menus = services.map((s) => ({ id: s.id, name: s.name, minutes: workMinutesOf(s, settings), price: yen(resolvePrice(s, rules, { customerId: c.id, branchId: c.branches[0], date: today }).unitPrice) }));
   return (
+    <>
+    <AdBanner placement="customer_request" />
     <ActionForm action={submitServiceRequest} className="grid grid-cols-1 gap-4 pb-28 md:pb-0">
       <PageHeader title="施工を依頼する" desc="空いている日時を選んで予約できます。担当の施工スタッフが承認すると予約が確定します。" />
       <input type="hidden" name="requestKey" value={randomUUID()} />
@@ -41,5 +44,6 @@ export default async function Req() {
         <ConfirmSubmit full pendingText="送信中…" confirm={{ title: "この内容で施工を依頼しますか？", points: ["選んだ日時を仮押さえして、施工スタッフに依頼します（日時を相談する場合は希望日として送ります）", "金額は御社の契約価格で計算されます", "スタッフの承認で予約が確定します"], note: "送信後に内容を変えたい場合は、担当者にご連絡ください", ok: "依頼を送信する" }}>施工依頼を送信する</ConfirmSubmit>
       </div>
     </ActionForm>
+    </>
   );
 }

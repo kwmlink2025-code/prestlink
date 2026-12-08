@@ -162,3 +162,8 @@ export interface BookingSettings {
   defaultWorkMinutes: number; // 作業時間が未設定の施工メニューの標準時間
   autoAssign: boolean; // 予約時に空いている提携先へ自動で依頼する
 }
+
+// ---- お知らせ・広告バナー ----
+export type BannerPlacement = "customer_login" | "customer_request";
+/** imageData は縮小済み画像の data URL(Cloud Storage未使用のため)。削除は論理削除。 */
+export interface Banner { id: string; title: string; body?: string; imageData?: string; linkUrl?: string; placements: BannerPlacement[]; startDate?: string; endDate?: string; active: boolean; order: number; deleted?: boolean; updatedAt: string }
