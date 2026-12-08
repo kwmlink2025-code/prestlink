@@ -29,3 +29,6 @@ export function relDay(d: string, today: string) {
 }
 /** 日本時間の現在時刻(0時からの分) */
 export const nowMinJST = (now: Date = new Date()) => { const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false }).format(now).split(":").map(Number); return (h % 24) * 60 + m; };
+
+/** 日本時間の現在日時(datetime-local 入力の初期値用): YYYY-MM-DDTHH:mm */
+export const nowLocalJST = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16);

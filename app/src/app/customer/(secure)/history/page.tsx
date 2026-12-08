@@ -9,6 +9,8 @@ import { totals } from "@/lib/order";
 import { balanceOf } from "@/lib/billing";
 import { fmtMD, todayJST } from "@/lib/dates";
 import type { Order } from "@/lib/domain";
+import { ConfirmRequestCard } from "@/components/ConfirmRequestCard";
+import { CONFIRM_LABEL } from "@/lib/request";
 
 const TABS: [string, string, (o: Order) => boolean][] = [
   ["active", "進行中", (o) => !["delivered", "cancelled"].includes(o.status)],
@@ -31,6 +33,7 @@ export default async function History(props: PageProps<"/customer/history">) {
     <>
       <PageHeader title="履歴・予定" desc="ご依頼・ご注文の進み具合、請求書、納品書を確認できます。" />
       {sp.done === "request" && <p role="status" className="mb-4 rounded-lg border border-silver p-3 text-sm">✔ 施工依頼を受け付けました。施工スタッフが承認すると「施工確定」になります。</p>}
+      {orders.filter((o) => o.confirmation?.state === "pending").map((o) => <div key={o.id} className="mb-3"><ConfirmRequestCard order={o} items={items} /></div>)}
       <FilterTabs label="表示の切り替え" items={[{ href: "?view=list", label: "☰ 一覧", active: !cal }, { href: "?view=calendar", label: "▦ カレンダー", active: cal }]} />
       {cal ? (
         <Calendar events={toEvents(orders, { customers, hideCustomer: true, hrefFor: (o) => `/customer/history?tab=all#o-${o.id}` })} today={today} emptyText="予定はありません" />
@@ -64,6 +67,7 @@ export default async function History(props: PageProps<"/customer/history">) {
                     </div>
                     <StatusBadge s={o.status} />
                   </div>
+                  {o.confirmation && o.confirmation.state !== "confirmed" && <div className="text-xs text-accent">{CONFIRM_LABEL[o.confirmation.state]}</div>}
                   {docs.filter((d) => d.orderId === o.id).map((d) => <a key={d.id} href={`/api/documents/${d.id}/pdf`} target="_blank" className="flex min-h-11 items-center text-sm text-silver underline">📄 納品書 {d.no} を開く</a>)}
                 </Card>
               ))}

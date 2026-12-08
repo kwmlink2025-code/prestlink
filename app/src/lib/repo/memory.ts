@@ -1,5 +1,5 @@
-import type { Repo } from "./types";
-import type { Banner, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
+import type { Repo, Result } from "./types";
+import type { Banner, OrderOriginal, Attachment, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
 import { linesHash } from "../hash";
 import { totals } from "../order";
 import { jstDate } from "../money";
@@ -9,6 +9,8 @@ import { eligiblePayables, summarizeStatement } from "../payout";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 import { resolvePrice } from "../pricing";
 import { DEFAULT_BOOKING, busyOf, decideBooking, reassignCandidate, checkAssign, validateShift, validateBookingSettings, validateAppointment, workMinutesOf } from "../booking";
+import { buildOriginal, validateRequest, attachmentHash, type RequestMeta } from "../request";
+import { todayJST } from "../dates";
 import { validateBanner, forAudit, MAX_BANNERS } from "../banner";
 import { toMin } from "../dates";
 
@@ -84,7 +86,7 @@ export const seedMovements = (): Movement[] => {
   ];
 };
 
-type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[]; banners?: Banner[] };
+type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[]; banners?: Banner[]; originals?: Map<string, OrderOriginal>; attach?: Attachment[] };
 const g = globalThis as typeof globalThis & { __pl7?: DB };
 const db: DB = (g.__pl7 ??= { shifts: seedShifts(), appointments: seedAppointments(), booking: { ...DEFAULT_BOOKING }, orders: seed(), movements: seedMovements(), keys: new Map(), seq: 100, reports: new Map(), docs: [], sales: [], payables: [], counters: new Map(), invoices: [], payments: [], claims: new Map(), statements: [], pclaims: new Set(), pos: [], audit: [] });
 const nid = (p: string) => `${p}${++db.seq}`;
@@ -114,6 +116,28 @@ function nextNo(customerId: string) {
 const myOrder = (id: string, partnerId: string) => { const o = db.orders.find((x) => x.id === id); return o && o.kind === "service" && o.partnerId === partnerId && o.assignment === "approved" ? o : undefined; };
 const validImg = (u: string) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(u) && u.length < 3_000_000;
 
+/** 施工依頼の受注と依頼原本を同時に作る。extra は予約で決まった日時・担当など(原本にも反映する)。 */
+function createWithOriginal(i: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; note?: string; meta?: RequestMeta }, extra: Partial<Order>): Result<Order> {
+  const c = customers.find((x) => x.id === i.customerId);
+  if (!c || !c.branches.includes(i.branchName)) return { ok: false, error: "店舗が正しくありません" };
+  const now = new Date().toISOString();
+  const meta: RequestMeta = i.meta ?? { request: { requesterName: "（未記録）", optionItemIds: [] }, channel: "app", enteredBy: { role: "customer", userId: "unknown", name: "（未記録）" } };
+  const err = validateRequest({ menuId: i.itemId, vehicle: i.vehicle, plate: i.plate, note: i.note, requesterName: meta.request.requesterName, vin: meta.request.vin, placeNote: meta.request.placeNote, desiredDeadline: meta.request.desiredDeadline, optionItemIds: meta.request.optionItemIds, attachments: meta.attachments ?? [], contactedAt: meta.request.contactedAt, sourceNote: meta.request.sourceNote }, { today: todayJST(), serviceIds: items.filter((x) => x.kind === "service").map((x) => x.id) });
+  if (err) return { ok: false, error: err };
+  const id = String(1000 + db.orders.filter((o) => o.kind === "service").length + 1 + db.seq);
+  const o = mk({ id, kind: "service", customerId: i.customerId, branchName: i.branchName, itemId: i.itemId, status: "new", vehicle: i.vehicle, plate: i.plate, date: i.date, note: i.note, channel: meta.channel });
+  const ctx = { customerId: i.customerId, branchName: i.branchName, date: i.date };
+  o.lines.push(...meta.request.optionItemIds.map((x) => line(x, 1, ctx)));
+  Object.assign(o, extra, { request: meta.request, enteredBy: meta.enteredBy, receivedAt: now, confirmation: meta.channel === "app" ? { state: "confirmed" as const, at: now, by: meta.enteredBy.userId } : { state: "pending" as const } });
+  const atts: Attachment[] = (meta.attachments ?? []).map((a, n) => ({ id: `${id}-${n + 1}`, orderId: id, name: a.name.trim(), dataUrl: a.dataUrl, hash: attachmentHash(a.dataUrl), at: now }));
+  const original = deepFreeze(buildOriginal({ order: o, customer: c, items, rules: priceRules, menuId: i.itemId, meta, attachments: atts }));
+  (db.originals ??= new Map()).set(id, original);
+  (db.attach ??= []).push(...atts.map((a) => Object.freeze(a)));
+  db.orders.unshift(o);
+  return { ok: true, value: o };
+}
+function deepFreeze<T>(v: T): T { if (v && typeof v === "object") { Object.values(v).forEach(deepFreeze); Object.freeze(v); } return v; }
+
 export const memoryRepo: Repo = {
   tenant: () => ({ name: "KWM LINK デモ事業者", appName: "PrestLink" }),
   async orders(f) {
@@ -133,11 +157,19 @@ export const memoryRepo: Repo = {
     const o = db.orders.find((x) => x.id === id);
     if (o && !(o.kind === "product" && status === "delivered")) o.status = status; // 商品の納品完了は deliver() 経由のみ(在庫台帳に記録)
   },
-  async createServiceOrder(i) {
-    const id = String(1000 + db.orders.filter((o) => o.kind === "service").length + 1 + db.seq);
-    const o = mk({ id, kind: "service", customerId: i.customerId, branchName: i.branchName, itemId: i.itemId, status: "new", vehicle: i.vehicle, plate: i.plate, date: i.date, note: i.note, channel: i.channel ?? "app" });
-    db.orders.unshift(o);
-    return o;
+  async createServiceOrder(i) { return createWithOriginal(i, {}); },
+  async original(orderId) { return db.originals?.get(orderId); },
+  async attachments(orderId) { return (db.attach ?? []).filter((a) => a.orderId === orderId); },
+  async confirmRequest(orderId, customerId, res, by, note) {
+    const o = db.orders.find((x) => x.id === orderId && x.customerId === customerId);
+    if (!o || !o.confirmation) return { ok: false, error: "依頼が見つかりません" };
+    if (o.confirmation.state === res) return { ok: true, value: undefined }; // 冪等
+    if (o.confirmation.state === "confirmed") return { ok: false, error: "すでに確認済みです" };
+    if (res === "disputed" && !note?.trim()) return { ok: false, error: "相違している内容を入力してください" };
+    const before = o.confirmation;
+    o.confirmation = { state: res, at: new Date().toISOString(), by, note: note?.trim() || undefined };
+    db.audit.push({ id: nid("a"), at: o.confirmation.at!, actor: by, action: `order.request.${res}`, target: o.id, before, after: o.confirmation });
+    return { ok: true, value: undefined };
   },
   async placeProductOrder(i) {
     const prev = db.keys.get(i.requestKey);
@@ -504,11 +536,12 @@ export const memoryRepo: Repo = {
     if (!i.vehicle.trim()) return { ok: false, error: "車種を入力してください" };
     const d = decideBooking({ item, date: i.date, start: i.start, today: i.today, nowMin: i.nowMin, shifts: db.shifts, busy: busyOf(db.orders, db.appointments), settings: db.booking });
     if (!d.ok) return d;
-    const o = await memoryRepo.createServiceOrder({ customerId: i.customerId, branchName: i.branchName, itemId: i.itemId, vehicle: i.vehicle.trim(), plate: i.plate, date: i.date, note: i.note });
-    Object.assign(o, { startTime: i.start, endTime: d.value.end, place: `${c.name} ${i.branchName}`, bookedAt: new Date().toISOString(), feeSnapshot: item!.partnerFee },
-      d.value.partnerId ? { partnerId: d.value.partnerId, assignment: "pending", status: "pending_approval" } : {});
-    db.keys.set(i.requestKey, o.id);
-    return { ok: true, value: o };
+    const res = createWithOriginal({ customerId: i.customerId, branchName: i.branchName, itemId: i.itemId, vehicle: i.vehicle.trim(), plate: i.plate, date: i.date, note: i.note, meta: i.meta },
+      { startTime: i.start, endTime: d.value.end, place: `${c.name} ${i.branchName}`, bookedAt: new Date().toISOString(), feeSnapshot: item!.partnerFee,
+        ...(d.value.partnerId ? { partnerId: d.value.partnerId, assignment: "pending" as const, status: "pending_approval" as const } : {}) });
+    if (!res.ok) return res;
+    db.keys.set(i.requestKey, res.value.id);
+    return res;
   },
   async assignService(orderId, partnerId, date, start, force) {
     const o = db.orders.find((x) => x.id === orderId);

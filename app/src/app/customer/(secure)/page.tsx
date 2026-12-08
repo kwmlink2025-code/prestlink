@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { connection } from "next/server";
 import { requireSession } from "@/lib/auth";
 import { repo } from "@/lib/repo";
@@ -18,8 +19,10 @@ export default async function CHome() {
   const unpaid = invoices.filter((i) => i.status === "issued" && balanceOf(i) > 0);
   const upcoming = live.filter((o) => o.date && o.date >= today).sort((a, b) => `${a.date}${a.startTime ?? ""}`.localeCompare(`${b.date}${b.startTime ?? ""}`)).slice(0, 5);
   const name = (id: string) => items.find((i) => i.id === id)?.name ?? "";
+  const toConfirm = orders.filter((o) => o.confirmation?.state === "pending");
   return (
     <>
+      {toConfirm.length > 0 && <Link href="/customer/history" className="mb-4 flex min-h-12 items-center justify-between rounded-lg border border-accent p-3 text-sm text-accent"><span>⏳ 内容のご確認をお願いします（{toConfirm.length}件）</span><span aria-hidden>›</span></Link>}
       <div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-2">
         <LinkCard href="/customer/request" icon="🔧" title="施工を依頼する" desc="車両・メニュー・希望日" />
         <LinkCard href="/customer/products" icon="🛒" title="商品を注文する" desc="御社専用の価格で注文" />

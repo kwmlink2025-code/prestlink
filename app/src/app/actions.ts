@@ -17,20 +17,6 @@ export async function advance(formData: FormData) {
   await repo.advance(String(formData.get("id")), String(formData.get("status")) as never);
   revalidatePath("/", "layout");
 }
-export async function createRequest(formData: FormData) {
-  await requireArea("customer");
-  const itemId = String(formData.get("itemId") ?? "");
-  const vehicle = String(formData.get("vehicle") ?? "").trim();
-  const date = String(formData.get("date") ?? "");
-  if (!itemId || !vehicle || !date) return; // サーバー側検証(本番はZod)
-  await repo.createServiceOrder({
-    customerId: (await requireSession()).customerId, branchName: String(formData.get("branch") ?? "横浜店"), itemId, vehicle,
-    plate: String(formData.get("plate") ?? ""), date, note: String(formData.get("note") ?? ""),
-  });
-  revalidatePath("/", "layout");
-  redirect("/customer/history");
-}
-
 export type FormState = { error?: string; ok?: string } | undefined;
 
 export async function placeOrder(_prev: FormState, formData: FormData): Promise<FormState> {

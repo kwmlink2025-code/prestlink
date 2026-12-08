@@ -6,6 +6,7 @@ import { yen } from "@/lib/money";
 import { totals } from "@/lib/order";
 import { fmtMD } from "@/lib/dates";
 import type { Order } from "@/lib/domain";
+import { CHANNEL_LABEL, CONFIRM_LABEL } from "@/lib/request";
 
 const FILTERS: [string, string, (o: Order) => boolean][] = [
   ["todo", "要対応", (o) => o.status === "new" || o.assignment === "pending" || o.status === "awaiting_receipt"],
@@ -35,6 +36,7 @@ export default async function Orders(props: PageProps<"/admin/orders">) {
   return (
     <>
       <PageHeader title="受注・依頼" desc="施工依頼と商品注文。押すと詳細と次の操作が表示されます。">
+        <Link href="/admin/orders/new" className="flex min-h-11 items-center rounded-lg border border-accent px-3 text-sm font-semibold">＋ 代理入力（電話・LINEなど）</Link>
         <Link href="/admin/schedule" className="flex min-h-11 items-center rounded-lg border border-line px-3 text-sm">▦ カレンダーで見る</Link>
       </PageHeader>
       <form className="mb-3 flex gap-2" role="search">
@@ -53,6 +55,7 @@ export default async function Orders(props: PageProps<"/admin/orders">) {
                 <div className="text-xs text-muted">{o.kind === "service" ? "🔧 施工" : "🛒 商品"} ・ {o.no} ・ {o.date ? fmtMD(o.date) : "日程未定"}{o.startTime && ` ${o.startTime}`}</div>
                 <div className="truncate font-semibold">{cName(o.customerId)} {o.branchName}</div>
                 <div className="truncate text-sm text-muted">{o.vehicle ? `${o.vehicle} ・ ` : ""}{o.lines.map((l) => `${items.find((i) => i.id === l.itemId)?.name} ×${l.qty}`).join("、")}</div>
+                {(o.channel !== "app" || o.confirmation?.state === "pending") && <div className={`mt-0.5 text-xs ${o.confirmation?.state === "confirmed" ? "text-muted" : "text-accent"}`}>{o.channel !== "app" && `${CHANNEL_LABEL[o.channel]}`}{o.confirmation && o.confirmation.state !== "confirmed" && ` ・ ${CONFIRM_LABEL[o.confirmation.state]}`}</div>}
                 {NEXT[o.status] && <div className="mt-0.5 text-xs text-silver">次：{NEXT[o.status]}</div>}
               </div>
               <div className="shrink-0 text-right"><div className="font-semibold">{yen(totals(o).net)}</div><div className="text-[10px] text-muted">税抜</div><StatusBadge s={o.status} /></div>

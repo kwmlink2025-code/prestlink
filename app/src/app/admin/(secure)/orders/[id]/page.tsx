@@ -13,8 +13,9 @@ import { assignServiceAction } from "@/app/schedule-actions";
 import { busyOf, slotsForDate, workMinutesOf } from "@/lib/booking";
 import { fmtMD, fmtYMD, nowMinJST, todayJST, toMin } from "@/lib/dates";
 import type { Order } from "@/lib/domain";
+import { CHANNEL_LABEL } from "@/lib/request";
+import { RequestRecord } from "@/components/RequestRecord";
 
-const CH: Record<Order["channel"], string> = { app: "アプリ", phone: "電話", fax: "FAX", mail: "メール", other: "その他" };
 function nextStep(o: Order): { text: string; link?: { href: string; label: string } } {
   const svc = o.kind === "service";
   switch (o.status) {
@@ -35,7 +36,7 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
   const sp = await props.searchParams;
   const o = await repo.order(id);
   if (!o) notFound();
-  const [items, partners, stock, report, docs, customers] = await Promise.all([repo.items(), repo.partners(), repo.stock(), repo.report(id), repo.docs({ orderId: id }), repo.customers()]);
+  const [items, partners, stock, report, docs, customers, original, attachments] = await Promise.all([repo.items(), repo.partners(), repo.stock(), repo.report(id), repo.docs({ orderId: id }), repo.customers(), repo.original(id), repo.attachments(id)]);
   const p = partners.find((x) => x.id === o.partnerId);
   const c = customers.find((x) => x.id === o.customerId);
   const t = totals(o);
@@ -56,6 +57,7 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
   const open = o.status !== "cancelled" && o.status !== "delivered";
   return (
     <>
+      {sp.created === "proxy" && <p role="status" className="mb-3 rounded-md border border-silver p-3 text-sm">✔ 代理入力で受け付けました。取引先の画面に「確認待ち」として表示されます。</p>}
       <PageHeader title={`${o.kind === "service" ? "施工" : "商品注文"} ${o.no}`} desc={`${c?.name ?? ""} ${o.branchName}`} back={{ href: "/admin/orders", label: "受注・依頼の一覧へ戻る" }} />
 
       <Card className={`mb-4 ${open ? "border-silver" : ""}`}>
@@ -69,9 +71,11 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
         <Row k={o.kind === "service" ? "施工日" : "納品希望日"} v={`${o.date ? fmtYMD(o.date) : "未定"} ${o.startTime ?? ""}${o.endTime ? `–${o.endTime}` : ""}`} />
         {o.place && <Row k="場所" v={o.place} />}
         {o.deliveryMethod && <Row k="配送方法" v={o.deliveryMethod === "own" ? "自社配達" : "宅配便"} />}
-        <Row k="受付経路" v={CH[o.channel]} />
+        <Row k="受付経路" v={CHANNEL_LABEL[o.channel]} />
         {o.note && <div className="mt-2 rounded-md bg-surface2 p-2">備考：{o.note}</div>}
       </Card>
+
+      {o.kind === "service" && <RequestRecord order={o} original={original} attachments={attachments} items={items} />}
 
       <Section title="明細" desc="受注時の価格で固定されています（後から価格表を変えても変わりません）">
         {o.lines.map((l) => {

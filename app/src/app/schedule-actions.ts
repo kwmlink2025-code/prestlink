@@ -10,24 +10,6 @@ import type { FormState } from "./actions";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
-/** 取引先: 施工依頼。予約枠を選んだ場合は予約(自動で提携先に依頼)、選ばない場合は「日時を相談」として受付。 */
-export async function submitServiceRequest(_p: FormState, f: FormData): Promise<FormState> {
-  await requireArea("customer");
-  const s = await requireSession();
-  const base = { customerId: s.customerId, branchName: str(f, "branch"), itemId: str(f, "itemId"), vehicle: str(f, "vehicle"), plate: str(f, "plate"), note: str(f, "note") };
-  if (!base.itemId || !base.vehicle) return { error: "施工メニューと車種を入力してください" };
-  if (f.get("mode") === "consult") {
-    const date = str(f, "consultDate");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < todayJST()) return { error: "希望日を選んでください" };
-    await repo.createServiceOrder({ ...base, date });
-  } else {
-    const res = await repo.bookService({ ...base, date: str(f, "date"), start: str(f, "start"), requestKey: str(f, "requestKey") || randomUUID(), today: todayJST(), nowMin: nowMinJST() });
-    if (!res.ok) return { error: res.error };
-  }
-  revalidatePath("/", "layout");
-  redirect("/customer/history?done=request");
-}
-
 /** シフト登録: 期間と曜日を指定してまとめて登録(提携先は本人分、管理者は任意の提携先) */
 export async function addShiftsAction(_p: FormState, f: FormData): Promise<FormState> {
   const s = await requireSession();

@@ -58,7 +58,7 @@ export interface Order {
   kind: "service" | "product";
   customerId: string;
   branchName: string;
-  channel: "app" | "phone" | "fax" | "mail" | "other";
+  channel: Channel;
   status: WorkStatus;
   vehicle?: string;
   plate?: string;
@@ -78,7 +78,39 @@ export interface Order {
   invoiced: boolean;
   paid: boolean;
   note?: string;
+  // ---- 依頼の記録(第2版 P1)。移行前の受注には無い ----
+  request?: RequestInfo; // 依頼担当者名・車台番号・追加オプション等
+  enteredBy?: EnteredBy; // 実際に入力した人
+  receivedAt?: string; // 依頼の確定(受付)日時
+  confirmation?: Confirmation; // 取引先の確認状態
 }
+
+/** 入力経路。画面表示は CHANNEL_LABEL(lib/request.ts) */
+export type Channel = "app" | "admin" | "phone" | "line" | "mail" | "fax" | "other";
+export type Actor = "admin" | "partner" | "customer";
+/** 取引先が入力する依頼の項目(施工メニュー・店舗・車種・登録番号・日時・備考は Order 側) */
+export interface RequestInfo {
+  requesterName: string; vin?: string; placeNote?: string; desiredDeadline?: string; optionItemIds: string[];
+  contactedAt?: string; // 代理入力: 依頼を受けた日時(電話・LINE等)
+  sourceNote?: string; // 代理入力: LINE・メールの内容、電話の要点
+}
+export interface EnteredBy { role: Actor; userId: string; name: string }
+/** 取引先の確認状態。取引先が自分で入力した依頼は確定済み、代理入力は確認待ちから始まる。 */
+export interface Confirmation { state: "pending" | "confirmed" | "disputed"; at?: string; by?: string; note?: string }
+
+/** 依頼原本。確定時に1回だけ作られ、更新・削除できない(変更は別の履歴として追加する)。 */
+export interface OrderOriginal {
+  orderId: string; no: string; version: number; receivedAt: string; channel: Channel; enteredBy: EnteredBy;
+  requester: { name: string };
+  customer: { id: string; code: string; name: string; closingDay: number; showAmountsOnNote: boolean };
+  branchName: string;
+  input: { menuId: string; optionItemIds: string[]; vehicle?: string; plate?: string; vin?: string; place?: string; placeNote?: string; date?: string; startTime?: string; mode: "book" | "consult"; desiredDeadline?: string; note?: string; contactedAt?: string; sourceNote?: string };
+  lines: OrderLine[]; // 確定時の単価・定価・適用ルール・税率
+  master: { items: { id: string; code: string; name: string; kind: Item["kind"]; unit: string; listPrice: number; taxRate: number; workMinutes?: number }[]; rules: PriceRule[] };
+  attachments: { id: string; name: string; hash: string }[];
+  hash: string; // 内容のSHA-256。改ざん検知用
+}
+export interface Attachment { id: string; orderId: string; name: string; dataUrl: string; hash: string; at: string }
 
 export interface Customer { id: string; code: string; name: string; branches: string[]; closingDay: number; showAmountsOnNote: boolean; billTo?: string; email?: string; }
 export interface Partner { id: string; name: string; areas: string[]; invoiceRegistered: boolean; invoiceNo?: string; account?: BankAccount; }

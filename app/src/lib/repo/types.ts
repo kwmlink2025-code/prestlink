@@ -1,4 +1,5 @@
-import type { WorkReport, Doc, SalesRecord, Payable, Photo, Order, Customer, Partner, Item, PriceRule, Movement, StockRow, MovementType } from "../domain";
+import type { RequestMeta } from "../request";
+import type { OrderOriginal, Attachment, WorkReport, Doc, SalesRecord, Payable, Photo, Order, Customer, Partner, Item, PriceRule, Movement, StockRow, MovementType } from "../domain";
 
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -10,7 +11,14 @@ export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo
   /** 提携先の回答。辞退時は自動依頼がオンなら同じ日時で空いている別の提携先へ再依頼する。 */
   respondAssignment(id: string, res: "approved" | "declined"): Promise<void>;
   advance(id: string, status: Order["status"]): Promise<void>;
-  createServiceOrder(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; note?: string; channel?: Order["channel"] }): Promise<Order>;
+  /** 施工依頼の受付(日時は希望日のみ)。依頼原本を同時に1回だけ保存する。 */
+  createServiceOrder(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; note?: string; meta?: RequestMeta }): Promise<Result<Order>>;
+  /** 依頼原本(不変)。移行前の受注には無い。 */
+  original(orderId: string): Promise<OrderOriginal | undefined>;
+  /** 依頼時の添付(画像)。 */
+  attachments(orderId: string): Promise<Attachment[]>;
+  /** 取引先による代理入力の確認。自社の受注のみ。確認済みの再実行は何もしない。 */
+  confirmRequest(orderId: string, customerId: string, res: "confirmed" | "disputed", by: string, note?: string): Promise<Result>;
   /** 商品注文。価格はサーバー側で解決。requestKeyで二重送信を防止。 */
   placeProductOrder(input: { customerId: string; branchName: string; lines: { itemId: string; qty: number }[]; date: string; deliveryMethod: "own" | "courier"; requestKey: string; channel?: Order["channel"]; note?: string }): Promise<Result<Order>>;
   /** 納品完了: 未納品数量ぶんを売上出庫として台帳に記録(冪等)。在庫不足なら拒否。 */
@@ -101,7 +109,7 @@ export interface ScheduleRepo {
   appointment(id: string): Promise<Appointment | undefined>;
   saveAppointment(input: AppointmentInput): Promise<Result<Appointment>>;
   /** 予約枠から施工を申し込む。空きをサーバーで再確認し、自動で提携先へ依頼(回答待ち)。requestKeyで二重送信を防止。 */
-  bookService(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; start: string; note?: string; requestKey: string; today: string; nowMin: number }): Promise<Result<_Order>>;
+  bookService(input: { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; start: string; note?: string; requestKey: string; today: string; nowMin: number; meta?: RequestMeta }): Promise<Result<_Order>>;
   /** 管理者が日時と担当を決めて提携先に依頼する(回答待ち)。force=trueでシフト外・重複でも依頼。 */
   assignService(orderId: string, partnerId: string, date: string, start: string, force?: boolean): Promise<Result<_Order>>;
 }

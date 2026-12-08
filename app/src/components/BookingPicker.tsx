@@ -16,12 +16,13 @@ export function BookingPicker({ menus, avail, today, firstDate, lastDate }: { me
   const [mode, setMode] = useState<"book" | "consult">("book");
   const [date, setDate] = useState("");
   const [start, setStart] = useState("");
+  const [opts, setOpts] = useState<string[]>([]);
   const menu = menus.find((m) => m.id === itemId);
   const days = avail[itemId] ?? {};
   const hasAny = Object.keys(days).length > 0;
   const weeks: string[][] = [];
   for (let d = startOfWeek(firstDate, 1); d <= lastDate; d = addDays(d, 7)) weeks.push(Array.from({ length: 7 }, (_, i) => addDays(d, i)));
-  const pickMenu = (id: string) => { setItemId(id); setDate(""); setStart(""); };
+  const pickMenu = (id: string) => { setItemId(id); setDate(""); setStart(""); setOpts((o) => o.filter((x) => x !== id)); };
   const step = "flex items-center gap-2 text-sm font-semibold";
   const num = (n: number) => <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs text-white">{n}</span>;
 
@@ -42,6 +43,19 @@ export function BookingPicker({ menus, avail, today, firstDate, lastDate }: { me
           </button>
         ))}
       </fieldset>
+
+      {menus.length > 1 && (
+        <fieldset className="grid grid-cols-1 gap-2">
+          <legend className={`${step} mb-2`}>追加オプション <span className="text-xs font-normal text-muted">（任意・ほかの施工を一緒に依頼）</span></legend>
+          {menus.filter((m) => m.id !== itemId).map((m) => (
+            <label key={m.id} className="flex min-h-12 items-center gap-3 rounded-lg border border-line bg-surface px-3 text-sm">
+              <input type="checkbox" name="optionIds" value={m.id} checked={opts.includes(m.id)} onChange={(e) => setOpts((o) => e.target.checked ? [...o, m.id] : o.filter((x) => x !== m.id))} className="h-5 w-5" />
+              <span className="flex-1">{m.name}</span><span className="font-semibold">＋{m.price}</span>
+            </label>
+          ))}
+          <p className="text-xs text-muted">オプションの作業時間は予約枠の計算に含まれません。長くなる場合は特記事項にご記入ください。</p>
+        </fieldset>
+      )}
 
       <div role="tablist" aria-label="日時の決め方" className="grid grid-cols-2 rounded-lg border border-line bg-surface p-0.5">
         {([["book", "空いている枠から予約"], ["consult", "日時を相談する"]] as const).map(([k, t]) => (
@@ -96,7 +110,7 @@ export function BookingPicker({ menus, avail, today, firstDate, lastDate }: { me
       ) : (
         <label className="grid grid-cols-1 gap-1 text-sm">
           <span className={step}>{num(2)}希望日（時間の希望は特記事項へ）</span>
-          <input name="consultDate" type="date" min={today} className={input} />
+          <input name="consultDate" type="date" min={today} required className={input} />
           <span className="text-xs text-muted">担当者が日程を調整して、確定したらお知らせします。</span>
         </label>
       )}

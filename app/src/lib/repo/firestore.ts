@@ -1,7 +1,7 @@
 import "server-only";
 import type { Firestore, Transaction, DocumentReference } from "firebase-admin/firestore";
 import type { Repo, Result } from "./types";
-import type { Banner, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
+import type { Banner, OrderOriginal, Attachment, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
 import { resolvePrice } from "../pricing";
 import { linesHash } from "../hash";
 import { totals } from "../order";
@@ -10,6 +10,8 @@ import { candidates, ORDER_LIMIT_YEN, MAX_QTY } from "../purchase";
 import { validateItem } from "../catalog";
 import { eligiblePayables, summarizeStatement } from "../payout";
 import { DEFAULT_BOOKING, busyOf, decideBooking, reassignCandidate, checkAssign, validateShift, validateBookingSettings, validateAppointment, workMinutesOf } from "../booking";
+import { buildOriginal, validateRequest, attachmentHash, type RequestMeta } from "../request";
+import { todayJST } from "../dates";
 import { validateBanner, forAudit, MAX_BANNERS } from "../banner";
 import { toMin } from "../dates";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
@@ -44,11 +46,46 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
     tx.set(ref, { n });
     return n;
   }
+  /** 受注の連番。同じ番号の受注が既にあれば(シード済みの受注など)飛ばして、既存の受注を上書きしない。 */
+  async function nextOrderSeq(tx: Transaction, key: "service" | "product"): Promise<number> {
+    const base = key === "service" ? 1000 : 2000;
+    const ref = col("counters").doc(key);
+    let n = ((await tx.get(ref)).data()?.n ?? 0) + 1;
+    while ((await tx.get(orderRef(String(base + n)))).exists) n++;
+    tx.set(ref, { n });
+    return n;
+  }
   const lineOf = (m: Awaited<ReturnType<typeof masters>>, itemId: string, qty: number, o: { customerId: string; branchName: string; date: string }): OrderLine => {
     const item = m.items.find((i) => i.id === itemId)!;
     const price = resolvePrice(item, m.rules, { customerId: o.customerId, branchId: o.branchName, date: o.date });
     return { itemId, qty, deliveredQty: 0, unitPrice: price.unitPrice, listPrice: item.listPrice, appliedRule: price.ruleId, taxRate: item.taxRate };
   };
+  type SvcIn = { customerId: string; branchName: string; itemId: string; vehicle: string; plate: string; date: string; note?: string; meta?: RequestMeta };
+  type M = Awaited<ReturnType<typeof masters>>;
+  /** 施工依頼の受注と依頼原本・添付を組み立てる(検証つき)。保存は stageService で、同じトランザクション内に行う。 */
+  function prepareService(m: M, c: Customer, i: SvcIn, id: string, extra: Partial<Order>): Result<{ order: Order; original: OrderOriginal; atts: Attachment[] }> {
+    if (!c.branches.includes(i.branchName)) return fail("店舗が正しくありません");
+    const meta: RequestMeta = i.meta ?? { request: { requesterName: "（未記録）", optionItemIds: [] }, channel: "app", enteredBy: { role: "customer", userId: "unknown", name: "（未記録）" } };
+    const err = validateRequest({ menuId: i.itemId, vehicle: i.vehicle, plate: i.plate, note: i.note, requesterName: meta.request.requesterName, vin: meta.request.vin, placeNote: meta.request.placeNote, desiredDeadline: meta.request.desiredDeadline, optionItemIds: meta.request.optionItemIds, attachments: meta.attachments ?? [], contactedAt: meta.request.contactedAt, sourceNote: meta.request.sourceNote }, { today: todayJST(), serviceIds: m.items.filter((x) => x.kind === "service").map((x) => x.id) });
+    if (err) return fail(err);
+    const now = nowIso();
+    const ctx = { customerId: i.customerId, branchName: i.branchName, date: i.date };
+    const o: Order = {
+      id, no: `${c.code}-2026-${id.padStart(5, "0")}`, kind: "service", customerId: i.customerId, branchName: i.branchName, channel: meta.channel, status: "new",
+      assignment: "none", invoiced: false, paid: false, vehicle: i.vehicle.trim(), plate: i.plate, date: i.date, note: i.note,
+      lines: [i.itemId, ...meta.request.optionItemIds].map((x) => lineOf(m, x, 1, ctx)), seq: Date.now(), ...extra,
+      request: meta.request, enteredBy: meta.enteredBy, receivedAt: now,
+      confirmation: meta.channel === "app" ? { state: "confirmed", at: now, by: meta.enteredBy.userId } : { state: "pending" },
+    };
+    const atts: Attachment[] = (meta.attachments ?? []).map((a, n) => ({ id: `${id}-${n + 1}`, orderId: id, name: a.name.trim(), dataUrl: a.dataUrl, hash: attachmentHash(a.dataUrl), at: now }));
+    return ok({ order: o, original: buildOriginal({ order: o, customer: c, items: m.items, rules: m.rules, menuId: i.itemId, meta, attachments: atts }), atts });
+  }
+  /** create() は同じIDが既にあると失敗する → 原本・添付は一度作ったら上書きできない */
+  function stageService(tx: Transaction, p: { order: Order; original: OrderOriginal; atts: Attachment[] }) {
+    tx.set(orderRef(p.order.id), p.order);
+    tx.create(col("orderOriginals").doc(p.order.id), p.original);
+    p.atts.forEach((a) => tx.create(col("orderAttachments").doc(a.id), a));
+  }
   const balRef = (itemId: string) => col("inventory").doc(itemId);
   const getBal = async (tx: Transaction, itemId: string) => ((await tx.get(balRef(itemId))).data()?.onHand ?? 0) as number;
   function addMovement(tx: Transaction, m: Omit<Movement, "id">, balance: number) {
@@ -112,16 +149,29 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
     },
     async createServiceOrder(i) {
       const m = await masters();
-      const c = m.customers.find((x) => x.id === i.customerId)!;
+      const c = m.customers.find((x) => x.id === i.customerId);
+      if (!c) return fail("取引先が不正です");
       return db.runTransaction(async (tx) => {
-        const n = await nextSeq(tx, "service");
-        const id = String(1000 + n);
-        const o: Order = {
-          id, no: `${c.code}-2026-${id.padStart(5, "0")}`, kind: "service", customerId: i.customerId, branchName: i.branchName, channel: i.channel ?? "app", status: "new",
-          assignment: "none", invoiced: false, paid: false, vehicle: i.vehicle, plate: i.plate, date: i.date, note: i.note, lines: [lineOf(m, i.itemId, 1, { customerId: i.customerId, branchName: i.branchName, date: i.date })], seq: Date.now(),
-        };
-        tx.set(orderRef(id), o);
-        return o;
+        const n = await nextOrderSeq(tx, "service");
+        const p = prepareService(m, c, i, String(1000 + n), {});
+        if (!p.ok) return p;
+        stageService(tx, p.value);
+        return ok(p.value.order);
+      });
+    },
+    async original(orderId) { return (await col("orderOriginals").doc(orderId).get()).data() as OrderOriginal | undefined; },
+    async attachments(orderId) { return (await col("orderAttachments").where("orderId", "==", orderId).get()).docs.map((d) => d.data() as Attachment).sort((a, b) => a.id.localeCompare(b.id)); },
+    async confirmRequest(orderId, customerId, res, by, note) {
+      return db.runTransaction(async (tx) => {
+        const o = asOrder(await tx.get(orderRef(orderId)));
+        if (!o || o.customerId !== customerId || !o.confirmation) return fail("依頼が見つかりません");
+        if (o.confirmation.state === res) return ok(undefined); // 冪等
+        if (o.confirmation.state === "confirmed") return fail("すでに確認済みです");
+        if (res === "disputed" && !note?.trim()) return fail("相違している内容を入力してください");
+        const next = { state: res, at: nowIso(), by, note: note?.trim() || undefined };
+        tx.update(orderRef(orderId), { confirmation: next });
+        audit(tx, { actor: by, action: `order.request.${res}`, target: orderId, before: o.confirmation, after: next });
+        return ok(undefined);
       });
     },
     async placeProductOrder(i) {
@@ -140,7 +190,7 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
         const keyRef = col("requestKeys").doc(i.requestKey);
         const prev = await tx.get(keyRef);
         if (prev.exists) return ok(asOrder(await tx.get(orderRef(prev.data()!.orderId)))!); // 二重送信
-        const n = await nextSeq(tx, "product");
+        const n = await nextOrderSeq(tx, "product");
         const id = String(2000 + n);
         const base = { customerId: i.customerId, branchName: i.branchName, date: i.date };
         const o: Order = {
@@ -652,15 +702,15 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
         const day = await dayData(tx, i.date);
         const d = decideBooking({ item, date: i.date, start: i.start, today: i.today, nowMin: i.nowMin, shifts: day.shifts, busy: busyOf(day.orders, day.appointments), settings: day.settings });
         if (!d.ok) return d;
-        const n = await nextSeq(tx, "service");
+        const n = await nextOrderSeq(tx, "service");
         const id = String(1000 + n);
-        const o: Order = {
-          id, no: `${c.code}-2026-${id.padStart(5, "0")}`, kind: "service", customerId: i.customerId, branchName: i.branchName, channel: "app",
+        const p = prepareService(m, c, { ...i, vehicle: i.vehicle.trim() }, id, {
           status: d.value.partnerId ? "pending_approval" : "new", assignment: d.value.partnerId ? "pending" : "none", partnerId: d.value.partnerId,
-          invoiced: false, paid: false, vehicle: i.vehicle.trim(), plate: i.plate, date: i.date, startTime: i.start, endTime: d.value.end, place: `${c.name} ${i.branchName}`,
-          note: i.note, feeSnapshot: item!.partnerFee, bookedAt: nowIso(), lines: [lineOf(m, i.itemId, 1, { customerId: i.customerId, branchName: i.branchName, date: i.date })], seq: Date.now(),
-        };
-        tx.set(orderRef(id), o); tx.set(keyRef, { orderId: id, at: nowIso() }); tx.set(lock, { at: nowIso() });
+          startTime: i.start, endTime: d.value.end, place: `${c.name} ${i.branchName}`, feeSnapshot: item!.partnerFee, bookedAt: nowIso(),
+        });
+        if (!p.ok) return p;
+        const o = p.value.order;
+        stageService(tx, p.value); tx.set(keyRef, { orderId: id, at: nowIso() }); tx.set(lock, { at: nowIso() });
         return ok(o);
       });
     },
