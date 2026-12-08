@@ -83,6 +83,10 @@ export interface Order {
   enteredBy?: EnteredBy; // 実際に入力した人
   receivedAt?: string; // 依頼の確定(受付)日時
   confirmation?: Confirmation; // 取引先の確認状態
+  // ---- 変更管理(第2版 P2) ----
+  revision?: number; // 変更が反映されるたびに+1(楽観ロック)。未設定=0
+  changeSeq?: number; // 変更申請の通し番号
+  changePending?: boolean; // 承認待ちの変更申請がある間は納品完了・納品書発行を止める
 }
 
 /** 入力経路。画面表示は CHANNEL_LABEL(lib/request.ts) */
@@ -199,3 +203,19 @@ export interface BookingSettings {
 export type BannerPlacement = "customer_login" | "customer_request";
 /** imageData は縮小済み画像の data URL(Cloud Storage未使用のため)。削除は論理削除。 */
 export interface Banner { id: string; title: string; body?: string; imageData?: string; linkUrl?: string; placements: BannerPlacement[]; startDate?: string; endDate?: string; active: boolean; order: number; deleted?: boolean; updatedAt: string }
+
+// ---- 変更管理(第2版 P2) ----
+/** 変更したい内容。指定した項目だけが対象。空文字は「消す」。 */
+export interface ChangePatch {
+  vehicle?: string; plate?: string; vin?: string; requesterName?: string; placeNote?: string; note?: string; desiredDeadline?: string;
+  date?: string; startTime?: string; lines?: { itemId: string; qty?: number; unitPrice?: number }[];
+}
+export interface FieldChange { key: string; label: string; before: string; after: string; approval: boolean }
+export type ChangeStatus = "pending" | "approved" | "rejected" | "withdrawn";
+/** 受注の変更申請。承認されるまで受注は変わらない。承認・却下・取消の履歴はすべて残る。 */
+export interface ChangeRequest {
+  id: string; orderId: string; orderNo: string; customerId: string; seq: number; status: ChangeStatus;
+  requestedBy: EnteredBy; requestedAt: string; reason: string; patch: ChangePatch; changes: FieldChange[];
+  needsApproval: boolean; auto?: boolean; baseRevision: number; appliedRevision?: number;
+  decidedBy?: EnteredBy; decidedAt?: string; decisionNote?: string;
+}

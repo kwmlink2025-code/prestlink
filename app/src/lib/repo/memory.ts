@@ -1,5 +1,5 @@
 import type { Repo, Result } from "./types";
-import type { Banner, OrderOriginal, Attachment, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
+import type { ChangeRequest, Banner, OrderOriginal, Attachment, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable } from "../domain";
 import { linesHash } from "../hash";
 import { totals } from "../order";
 import { jstDate } from "../money";
@@ -13,6 +13,7 @@ import { buildOriginal, validateRequest, attachmentHash, type RequestMeta } from
 import { todayJST } from "../dates";
 import { validateBanner, forAudit, MAX_BANNERS } from "../banner";
 import { toMin } from "../dates";
+import { planChange, applyChange, checkDecision } from "../change";
 
 const today = jstDate(new Date().toISOString()); // 日本時間の今日
 const plus = (d: number) => jstDate(new Date(Date.now() + d * 864e5).toISOString());
@@ -86,7 +87,7 @@ export const seedMovements = (): Movement[] => {
   ];
 };
 
-type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[]; banners?: Banner[]; originals?: Map<string, OrderOriginal>; attach?: Attachment[] };
+type DB = { shifts: Shift[]; appointments: Appointment[]; booking: BookingSettings; orders: Order[]; movements: Movement[]; keys: Map<string, string>; seq: number; reports: Map<string, WorkReport>; docs: Doc[]; sales: SalesRecord[]; payables: Payable[]; counters: Map<string, number>; invoices: Invoice[]; payments: Payment[]; claims: Map<string, string>; statements: Statement[]; pclaims: Set<string>; pos: PurchaseOrder[]; audit: AuditEntry[]; banners?: Banner[]; originals?: Map<string, OrderOriginal>; attach?: Attachment[]; changes?: ChangeRequest[] };
 const g = globalThis as typeof globalThis & { __pl7?: DB };
 const db: DB = (g.__pl7 ??= { shifts: seedShifts(), appointments: seedAppointments(), booking: { ...DEFAULT_BOOKING }, orders: seed(), movements: seedMovements(), keys: new Map(), seq: 100, reports: new Map(), docs: [], sales: [], payables: [], counters: new Map(), invoices: [], payments: [], claims: new Map(), statements: [], pclaims: new Set(), pos: [], audit: [] });
 const nid = (p: string) => `${p}${++db.seq}`;
@@ -155,6 +156,7 @@ export const memoryRepo: Repo = {
   },
   async advance(id, status) {
     const o = db.orders.find((x) => x.id === id);
+    if (o && status === "delivered" && o.changePending) return; // 承認待ちの変更があるうちは納品完了にしない
     if (o && !(o.kind === "product" && status === "delivered")) o.status = status; // 商品の納品完了は deliver() 経由のみ(在庫台帳に記録)
   },
   async createServiceOrder(i) { return createWithOriginal(i, {}); },
@@ -170,6 +172,43 @@ export const memoryRepo: Repo = {
     o.confirmation = { state: res, at: new Date().toISOString(), by, note: note?.trim() || undefined };
     db.audit.push({ id: nid("a"), at: o.confirmation.at!, actor: by, action: `order.request.${res}`, target: o.id, before, after: o.confirmation });
     return { ok: true, value: undefined };
+  },
+  async changes(orderId) { return (db.changes ?? []).filter((c) => c.orderId === orderId).sort((a, b) => a.seq - b.seq); },
+  async pendingChanges(f) { return (db.changes ?? []).filter((c) => c.status === "pending" && (!f?.customerId || c.customerId === f.customerId)); },
+  async requestChange(i) {
+    const prev = db.keys.get(i.requestKey);
+    if (prev) { const c = (db.changes ?? []).find((x) => x.id === prev); if (c) return { ok: true, value: c }; } // 二重送信
+    const o = db.orders.find((x) => x.id === i.orderId && (!i.customerId || x.customerId === i.customerId));
+    if (!o) return { ok: false, error: "依頼が見つかりません" };
+    const plan = planChange(o, i.patch, i.reason, { today: i.today, role: i.by.role, nameOf: (id) => items.find((x) => x.id === id)?.name ?? id });
+    if ("error" in plan) return { ok: false, error: plan.error };
+    const now = new Date().toISOString();
+    const seq = (o.changeSeq ?? 0) + 1;
+    const cr: ChangeRequest = { id: `${o.id}-c${seq}`, orderId: o.id, orderNo: o.no, customerId: o.customerId, seq, status: "pending", requestedBy: i.by, requestedAt: now, reason: i.reason.trim(), patch: i.patch, changes: plan.changes, needsApproval: plan.needsApproval, baseRevision: o.revision ?? 0 };
+    o.changeSeq = seq;
+    if (!plan.needsApproval) {
+      applyChange(o, cr);
+      Object.assign(cr, { status: "approved", auto: true, appliedRevision: o.revision, decidedBy: i.by, decidedAt: now });
+    } else o.changePending = true;
+    (db.changes ??= []).push(cr);
+    db.keys.set(i.requestKey, cr.id);
+    db.audit.push({ id: nid("a"), at: now, actor: i.by.name, action: cr.auto ? "order.change.applied" : "order.change.requested", target: o.id, after: { id: cr.id, changes: cr.changes }, reason: cr.reason });
+    return { ok: true, value: cr };
+  },
+  async decideChange(i) {
+    const cr = (db.changes ?? []).find((x) => x.id === i.id && x.orderId === i.orderId && (!i.customerId || x.customerId === i.customerId));
+    const o = db.orders.find((x) => x.id === i.orderId);
+    if (!cr || !o) return { ok: false, error: "申請が見つかりません" };
+    const want = i.decision === "approve" ? "approved" : i.decision === "reject" ? "rejected" : "withdrawn";
+    if (cr.status === want) return { ok: true, value: cr }; // 冪等
+    const e = checkDecision(cr, o, i.by, i.decision, i.note);
+    if (e) return { ok: false, error: e };
+    const now = new Date().toISOString();
+    if (i.decision === "approve") { applyChange(o, cr); cr.appliedRevision = o.revision; }
+    o.changePending = false;
+    Object.assign(cr, { status: want, decidedBy: i.by, decidedAt: now, decisionNote: i.note?.trim() || undefined });
+    db.audit.push({ id: nid("a"), at: now, actor: i.by.name, action: `order.change.${want}`, target: o.id, after: { id: cr.id }, reason: i.note?.trim() });
+    return { ok: true, value: cr };
   },
   async placeProductOrder(i) {
     const prev = db.keys.get(i.requestKey);
@@ -198,6 +237,7 @@ export const memoryRepo: Repo = {
     if (!o || o.kind !== "product") return { ok: false, error: "注文が見つかりません" };
     if (o.status === "delivered") return { ok: true, value: undefined }; // 冪等
     if (o.status === "cancelled") return { ok: false, error: "キャンセル済みです" };
+    if (o.changePending) return { ok: false, error: "承認待ちの変更申請があります。先に処理してください" };
     for (const l of o.lines) {
       const rest = l.qty - l.deliveredQty;
       if (rest > onHand(l.itemId)) return { ok: false, error: `在庫不足: ${items.find((x) => x.id === l.itemId)!.name}（在庫${onHand(l.itemId)}、必要${rest}）` };
@@ -266,6 +306,7 @@ export const memoryRepo: Repo = {
     if (!o) return { ok: false, error: "依頼が見つかりません" };
     const existing = db.docs.find((d) => d.orderId === orderId);
     if (existing) return { ok: true, value: existing }; // 冪等: 二重発行しない
+    if (o.changePending) return { ok: false, error: "承認待ちの変更申請があります。納品書は、承認または却下のあとに発行できます" };
     if (o.status !== "awaiting_receipt") return { ok: false, error: "施工完了報告後にサインできます" };
     if (!input.receiverName.trim()) return { ok: false, error: "受領者名を入力してください" };
     if (!validImg(input.signatureDataUrl)) return { ok: false, error: "サインを入力してください" };

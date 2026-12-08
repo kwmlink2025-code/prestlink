@@ -11,6 +11,10 @@ import { fmtMD, todayJST } from "@/lib/dates";
 import type { Order } from "@/lib/domain";
 import { ConfirmRequestCard } from "@/components/ConfirmRequestCard";
 import { CONFIRM_LABEL } from "@/lib/request";
+import Link from "next/link";
+import { ChangeHistory, CHANGED_MSG } from "@/components/ChangeHistory";
+import { customerDecideChange } from "@/app/change-actions";
+import { canChange } from "@/lib/change";
 
 const TABS: [string, string, (o: Order) => boolean][] = [
   ["active", "進行中", (o) => !["delivered", "cancelled"].includes(o.status)],
@@ -26,6 +30,7 @@ export default async function History(props: PageProps<"/customer/history">) {
   const tab = sp.tab === "invoice" || TABS.some(([k]) => k === sp.tab) ? String(sp.tab) : "active";
   const cid = (await requireSession()).customerId;
   const [orders, items, docs, invoicesAll, customers] = await Promise.all([repo.orders({ customerId: cid }), repo.items(), repo.docs({ customerId: cid }), repo.invoices({ customerId: cid }), repo.customers()]);
+  const pendingChanges = await repo.pendingChanges({ customerId: cid });
   const invoices = invoicesAll.filter((i) => i.status === "issued");
   const today = todayJST();
   const list = tab === "invoice" ? [] : orders.filter(TABS.find(([k]) => k === tab)![2]).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
@@ -33,6 +38,8 @@ export default async function History(props: PageProps<"/customer/history">) {
     <>
       <PageHeader title="履歴・予定" desc="ご依頼・ご注文の進み具合、請求書、納品書を確認できます。" />
       {sp.done === "request" && <p role="status" className="mb-4 rounded-lg border border-silver p-3 text-sm">✔ 施工依頼を受け付けました。施工スタッフが承認すると「施工確定」になります。</p>}
+      {sp.changed && <p role="status" className="mb-4 rounded-lg border border-silver p-3 text-sm">{CHANGED_MSG[String(sp.changed)] ?? ""}</p>}
+      {pendingChanges.length > 0 && <div className="mb-3 grid grid-cols-1 gap-2"><h2 className="text-sm font-semibold text-accent">⏳ 変更の承認・確認（{pendingChanges.length}件）</h2><ChangeHistory changes={pendingChanges} viewer="customer" returnTo="/customer/history" decide={customerDecideChange} /></div>}
       {orders.filter((o) => o.confirmation?.state === "pending").map((o) => <div key={o.id} className="mb-3"><ConfirmRequestCard order={o} items={items} /></div>)}
       <FilterTabs label="表示の切り替え" items={[{ href: "?view=list", label: "☰ 一覧", active: !cal }, { href: "?view=calendar", label: "▦ カレンダー", active: cal }]} />
       {cal ? (
@@ -67,6 +74,8 @@ export default async function History(props: PageProps<"/customer/history">) {
                     </div>
                     <StatusBadge s={o.status} />
                   </div>
+                  {o.changePending && <div className="text-xs text-accent">⏳ 変更の承認待ち</div>}
+                  {canChange(o) && !o.changePending && <Link href={`/customer/history/${o.id}/change`} className="flex min-h-11 items-center text-sm text-silver underline">✎ 内容の変更を申請する</Link>}
                   {o.confirmation && o.confirmation.state !== "confirmed" && <div className="text-xs text-accent">{CONFIRM_LABEL[o.confirmation.state]}</div>}
                   {docs.filter((d) => d.orderId === o.id).map((d) => <a key={d.id} href={`/api/documents/${d.id}/pdf`} target="_blank" className="flex min-h-11 items-center text-sm text-silver underline">📄 納品書 {d.no} を開く</a>)}
                 </Card>

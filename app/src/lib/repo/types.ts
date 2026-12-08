@@ -1,10 +1,10 @@
 import type { RequestMeta } from "../request";
-import type { OrderOriginal, Attachment, WorkReport, Doc, SalesRecord, Payable, Photo, Order, Customer, Partner, Item, PriceRule, Movement, StockRow, MovementType } from "../domain";
+import type { ChangeRequest, ChangePatch, EnteredBy, OrderOriginal, Attachment, WorkReport, Doc, SalesRecord, Payable, Photo, Order, Customer, Partner, Item, PriceRule, Movement, StockRow, MovementType } from "../domain";
 
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
 
 /** データ層インターフェース。デモ=インメモリ、本番=Firestore実装に差し替える。 */
-export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo, ScheduleRepo, BannerRepo {
+export interface Repo extends BillingRepo, PayoutRepo, PurchaseRepo, CatalogRepo, ScheduleRepo, BannerRepo, ChangeRepo {
   tenant(): { name: string; appName: string };
   orders(filter?: { customerId?: string; partnerId?: string; kind?: Order["kind"] }): Promise<Order[]>;
   order(id: string): Promise<Order | undefined>;
@@ -121,4 +121,19 @@ export interface BannerRepo {
   banners(): Promise<Banner[]>;
   saveBanner(input: BannerInput, actor: string): Promise<Result<Banner>>;
   deleteBanner(id: string, actor: string): Promise<Result>;
+}
+
+import type { Decision } from "../change";
+export interface ChangeRepo {
+  /** 受注ごとの変更申請(古い順)。 */
+  changes(orderId: string): Promise<ChangeRequest[]>;
+  /** 承認待ちの申請。customerId を渡すとその取引先の分だけ。 */
+  pendingChanges(filter?: { customerId?: string }): Promise<ChangeRequest[]>;
+  /**
+   * 変更申請。承認が要る項目がなければその場で反映(履歴は残る)。要る場合は承認待ちになり、受注は変わらない。
+   * customerId を渡すと自社の受注のみ。requestKeyで二重送信を防ぐ。承認待ちは1受注につき1件。
+   */
+  requestChange(i: { orderId: string; customerId?: string; by: EnteredBy; reason: string; patch: ChangePatch; requestKey: string; today: string }): Promise<Result<ChangeRequest>>;
+  /** 承認・却下(相手方のみ)・取り消し(申請者のみ)。処理済みの再実行は何もしない。 */
+  decideChange(i: { orderId: string; id: string; customerId?: string; by: EnteredBy; decision: Decision; note?: string }): Promise<Result<ChangeRequest>>;
 }

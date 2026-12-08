@@ -1,7 +1,7 @@
 import "server-only";
 import type { Firestore, Transaction, DocumentReference } from "firebase-admin/firestore";
 import type { Repo, Result } from "./types";
-import type { Banner, OrderOriginal, Attachment, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
+import type { ChangeRequest, Banner, OrderOriginal, Attachment, Shift, Appointment, BookingSettings, Supplier, PurchaseOrder, AuditEntry, Statement, Invoice, Payment, Order, Customer, Partner, Item, PriceRule, Movement, OrderLine, WorkReport, Doc, DocSnapshot, SalesRecord, Payable, Photo, StockRow } from "../domain";
 import { resolvePrice } from "../pricing";
 import { linesHash } from "../hash";
 import { totals } from "../order";
@@ -14,6 +14,7 @@ import { buildOriginal, validateRequest, attachmentHash, type RequestMeta } from
 import { todayJST } from "../dates";
 import { validateBanner, forAudit, MAX_BANNERS } from "../banner";
 import { toMin } from "../dates";
+import { planChange, applyChange, checkDecision } from "../change";
 import { ISSUER, eligibleOrders, linesFor, summarize, dueDateOf, allocate, balanceOf } from "../billing";
 
 const ok = <T,>(value: T): Result<T> => ({ ok: true, value });
@@ -144,6 +145,7 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
     async advance(id, status) {
       await db.runTransaction(async (tx) => {
         const o = asOrder(await tx.get(orderRef(id)));
+        if (o && status === "delivered" && o.changePending) return; // 承認待ちの変更があるうちは納品完了にしない
         if (o && !(o.kind === "product" && status === "delivered")) tx.update(orderRef(id), { status });
       });
     },
@@ -172,6 +174,54 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
         tx.update(orderRef(orderId), { confirmation: next });
         audit(tx, { actor: by, action: `order.request.${res}`, target: orderId, before: o.confirmation, after: next });
         return ok(undefined);
+      });
+    },
+    async changes(orderId) { return (await col("orderChanges").where("orderId", "==", orderId).get()).docs.map((d) => d.data() as ChangeRequest).sort((a, b) => a.seq - b.seq); },
+    async pendingChanges(f) { return (await col("orderChanges").where("status", "==", "pending").get()).docs.map((d) => d.data() as ChangeRequest).filter((c) => !f?.customerId || c.customerId === f.customerId).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)); },
+    async requestChange(i) {
+      const m = await masters();
+      if (!/^[A-Za-z0-9-]{8,64}$/.test(i.requestKey)) return fail("リクエストが不正です");
+      return db.runTransaction(async (tx) => {
+        const keyRef = col("requestKeys").doc(`chg_${i.requestKey}`);
+        const [prev, os] = await Promise.all([tx.get(keyRef), tx.get(orderRef(i.orderId))]);
+        if (prev.exists) { const c = await tx.get(col("orderChanges").doc(prev.data()!.changeId)); if (c.exists) return ok(c.data() as ChangeRequest); } // 二重送信
+        const o = asOrder(os);
+        if (!o || (i.customerId && o.customerId !== i.customerId)) return fail("依頼が見つかりません");
+        const plan = planChange(o, i.patch, i.reason, { today: i.today, role: i.by.role, nameOf: (id) => m.items.find((x) => x.id === id)?.name ?? id });
+        if ("error" in plan) return fail(plan.error);
+        const now = nowIso();
+        const seq = (o.changeSeq ?? 0) + 1;
+        const cr: ChangeRequest = { id: `${o.id}-c${seq}`, orderId: o.id, orderNo: o.no, customerId: o.customerId, seq, status: "pending", requestedBy: i.by, requestedAt: now, reason: i.reason.trim(), patch: i.patch, changes: plan.changes, needsApproval: plan.needsApproval, baseRevision: o.revision ?? 0 };
+        const next: Order = { ...o, changeSeq: seq };
+        if (!plan.needsApproval) {
+          applyChange(next, cr);
+          Object.assign(cr, { status: "approved", auto: true, appliedRevision: next.revision, decidedBy: i.by, decidedAt: now });
+        } else next.changePending = true;
+        tx.set(orderRef(o.id), next);
+        tx.create(col("orderChanges").doc(cr.id), JSON.parse(JSON.stringify(cr)));
+        tx.set(keyRef, { changeId: cr.id, at: now });
+        audit(tx, { actor: i.by.name, action: cr.auto ? "order.change.applied" : "order.change.requested", target: o.id, after: { id: cr.id, changes: cr.changes }, reason: cr.reason });
+        return ok(cr);
+      });
+    },
+    async decideChange(i) {
+      return db.runTransaction(async (tx) => {
+        const [cs, os] = await Promise.all([tx.get(col("orderChanges").doc(i.id)), tx.get(orderRef(i.orderId))]);
+        const cr = cs.data() as ChangeRequest | undefined;
+        const o = asOrder(os);
+        if (!cr || !o || cr.orderId !== i.orderId || (i.customerId && cr.customerId !== i.customerId)) return fail("申請が見つかりません");
+        const want = i.decision === "approve" ? "approved" : i.decision === "reject" ? "rejected" : "withdrawn";
+        if (cr.status === want) return ok(cr); // 冪等
+        const e = checkDecision(cr, o, i.by, i.decision, i.note);
+        if (e) return fail(e);
+        const now = nowIso();
+        const next: Order = { ...o, changePending: false };
+        const done: ChangeRequest = { ...cr, status: want, decidedBy: i.by, decidedAt: now, decisionNote: i.note?.trim() || undefined };
+        if (i.decision === "approve") { applyChange(next, cr); done.appliedRevision = next.revision; }
+        tx.set(orderRef(o.id), next);
+        tx.set(col("orderChanges").doc(cr.id), JSON.parse(JSON.stringify(done)));
+        audit(tx, { actor: i.by.name, action: `order.change.${want}`, target: o.id, after: { id: cr.id }, reason: i.note?.trim() });
+        return ok(done);
       });
     },
     async placeProductOrder(i) {
@@ -209,6 +259,7 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
         if (!o || o.kind !== "product") return fail("注文が見つかりません");
         if (o.status === "delivered") return ok(undefined);
         if (o.status === "cancelled") return fail("キャンセル済みです");
+        if (o.changePending) return fail("承認待ちの変更申請があります。先に処理してください");
         const bal = new Map<string, number>();
         for (const l of o.lines) bal.set(l.itemId, await getBal(tx, l.itemId));
         for (const l of o.lines) {
@@ -311,6 +362,7 @@ export function createFirestoreRepo(db: Firestore, tenantId: string): Repo {
         if (!o) return fail("依頼が見つかりません");
         const existing = await tx.get(docRef);
         if (existing.exists) return ok(existing.data() as Doc);
+        if (o.changePending) return fail("承認待ちの変更申請があります。納品書は、承認または却下のあとに発行できます");
         if (o.status !== "awaiting_receipt") return fail("施工完了報告後にサインできます");
         const c = m.customers.find((x) => x.id === o.customerId)!;
         const seq = await nextSeq(tx, `dn-${c.code}-${new Date().getFullYear()}`);

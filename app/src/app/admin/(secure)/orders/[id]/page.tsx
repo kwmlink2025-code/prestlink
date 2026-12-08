@@ -15,6 +15,9 @@ import { fmtMD, fmtYMD, nowMinJST, todayJST, toMin } from "@/lib/dates";
 import type { Order } from "@/lib/domain";
 import { CHANNEL_LABEL } from "@/lib/request";
 import { RequestRecord } from "@/components/RequestRecord";
+import { ChangeHistory, CHANGED_MSG } from "@/components/ChangeHistory";
+import { adminDecideChange } from "@/app/change-actions";
+import { canChange } from "@/lib/change";
 
 function nextStep(o: Order): { text: string; link?: { href: string; label: string } } {
   const svc = o.kind === "service";
@@ -37,6 +40,7 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
   const o = await repo.order(id);
   if (!o) notFound();
   const [items, partners, stock, report, docs, customers, original, attachments] = await Promise.all([repo.items(), repo.partners(), repo.stock(), repo.report(id), repo.docs({ orderId: id }), repo.customers(), repo.original(id), repo.attachments(id)]);
+  const changes = await repo.changes(id);
   const p = partners.find((x) => x.id === o.partnerId);
   const c = customers.find((x) => x.id === o.customerId);
   const t = totals(o);
@@ -75,7 +79,14 @@ export default async function Detail(props: PageProps<"/admin/orders/[id]">) {
         {o.note && <div className="mt-2 rounded-md bg-surface2 p-2">備考：{o.note}</div>}
       </Card>
 
+      {sp.changed && <p role="status" className="mb-3 rounded-md border border-silver p-3 text-sm">{CHANGED_MSG[String(sp.changed)] ?? ""}</p>}
+      {o.changePending && <p role="alert" className="mb-3 rounded-md border border-accent p-3 text-sm text-accent">⏳ 承認待ちの変更申請があります。処理が終わるまで、納品完了・納品書の発行はできません。</p>}
       {o.kind === "service" && <RequestRecord order={o} original={original} attachments={attachments} items={items} />}
+
+      <Section title="変更履歴・変更申請" desc="受注の内容を変えるときは、変更前・変更後を残して申請します。車種・日時・数量・場所・金額の変更は、取引先の承認が必要です">
+        {canChange(o) && !o.changePending && <Link href={`/admin/orders/${o.id}/change`} className="mb-2 inline-flex min-h-12 items-center rounded-lg border border-line bg-surface2 px-4 font-semibold">✎ 内容の変更を申請する</Link>}
+        {changes.length === 0 ? <Card className="text-sm text-muted">変更の履歴はありません（受付時の内容のままです）</Card> : <ChangeHistory changes={changes} viewer="admin" returnTo={`/admin/orders/${o.id}`} decide={adminDecideChange} />}
+      </Section>
 
       <Section title="明細" desc="受注時の価格で固定されています（後から価格表を変えても変わりません）">
         {o.lines.map((l) => {

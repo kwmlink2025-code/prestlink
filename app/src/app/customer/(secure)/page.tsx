@@ -13,6 +13,7 @@ export default async function CHome() {
   const today = todayJST();
   const cid = (await requireSession()).customerId;
   const [orders, invoices, items] = await Promise.all([repo.orders({ customerId: cid }), repo.invoices({ customerId: cid }), repo.items()]);
+  const toApprove = (await repo.pendingChanges({ customerId: cid })).filter((c) => c.requestedBy.role === "admin");
   const live = orders.filter((o) => !["delivered", "cancelled"].includes(o.status));
   const svc = live.filter((o) => o.kind === "service");
   const prod = live.filter((o) => o.kind === "product");
@@ -22,6 +23,7 @@ export default async function CHome() {
   const toConfirm = orders.filter((o) => o.confirmation?.state === "pending");
   return (
     <>
+      {toApprove.length > 0 && <Link href="/customer/history" className="mb-4 flex min-h-12 items-center justify-between rounded-lg border border-accent p-3 text-sm text-accent"><span>⏳ 内容の変更について、承認をお願いします（{toApprove.length}件）</span><span aria-hidden>›</span></Link>}
       {toConfirm.length > 0 && <Link href="/customer/history" className="mb-4 flex min-h-12 items-center justify-between rounded-lg border border-accent p-3 text-sm text-accent"><span>⏳ 内容のご確認をお願いします（{toConfirm.length}件）</span><span aria-hidden>›</span></Link>}
       <div className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-2">
         <LinkCard href="/customer/request" icon="🔧" title="施工を依頼する" desc="車両・メニュー・希望日" />

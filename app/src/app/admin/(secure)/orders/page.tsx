@@ -56,6 +56,7 @@ export default async function Orders(props: PageProps<"/admin/orders">) {
                 <div className="truncate font-semibold">{cName(o.customerId)} {o.branchName}</div>
                 <div className="truncate text-sm text-muted">{o.vehicle ? `${o.vehicle} ・ ` : ""}{o.lines.map((l) => `${items.find((i) => i.id === l.itemId)?.name} ×${l.qty}`).join("、")}</div>
                 {(o.channel !== "app" || o.confirmation?.state === "pending") && <div className={`mt-0.5 text-xs ${o.confirmation?.state === "confirmed" ? "text-muted" : "text-accent"}`}>{o.channel !== "app" && `${CHANNEL_LABEL[o.channel]}`}{o.confirmation && o.confirmation.state !== "confirmed" && ` ・ ${CONFIRM_LABEL[o.confirmation.state]}`}</div>}
+                {o.changePending && <div className="mt-0.5 text-xs text-accent">⏳ 変更の承認待ち</div>}
                 {NEXT[o.status] && <div className="mt-0.5 text-xs text-silver">次：{NEXT[o.status]}</div>}
               </div>
               <div className="shrink-0 text-right"><div className="font-semibold">{yen(totals(o).net)}</div><div className="text-[10px] text-muted">税抜</div><StatusBadge s={o.status} /></div>
